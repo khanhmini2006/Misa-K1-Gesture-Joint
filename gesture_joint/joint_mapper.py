@@ -110,9 +110,12 @@ class JointMapper:
         else:
             shoulder_roll = math.pi / 2 - math.atan2(-ua_n[0], ua_n[1])
 
-        # Shoulder Pitch: forward/backward (Z axis)
-        # pitch > 0 when arm goes toward camera (ua_n.z < 0 in MP)
-        shoulder_pitch = math.atan2(-ua_n[2], ua_n[1])
+        # Shoulder Pitch: forward/backward swing
+        # FIX: dùng max(sqrt(x²+y²), ε) làm denominator thay vì ua_n.y
+        # Lý do: atan2(-z, y) bị singularity khi y≈0 (tay ngang → z-noise thống trị)
+        # sqrt(x²+y²) ổn định hơn; epsilon 1e-4 handle case arm hướng thẳng camera
+        xy_mag = math.sqrt(ua_n[0]**2 + ua_n[1]**2)
+        shoulder_pitch = math.atan2(-ua_n[2], max(xy_mag, 1e-4))
 
         # Elbow Pitch: angle between upper arm and forearm
         cos_angle = float(np.clip(np.dot(ua_n, fa_n), -1.0, 1.0))
