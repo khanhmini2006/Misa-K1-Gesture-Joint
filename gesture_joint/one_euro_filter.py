@@ -56,8 +56,8 @@ class MultiJointFilter:
     """OneEuro filter cho tất cả 8 active joints trong JointAngles."""
 
     _FIELDS = [
-        'l_shoulder_pitch', 'l_shoulder_roll', 'l_elbow_pitch',
-        'r_shoulder_pitch', 'r_shoulder_roll', 'r_elbow_pitch',
+        'l_shoulder_pitch', 'l_shoulder_roll', 'l_elbow_pitch', 'l_elbow_yaw',
+        'r_shoulder_pitch', 'r_shoulder_roll', 'r_elbow_pitch', 'r_elbow_yaw',
         'head_pitch', 'head_yaw',
     ]
 

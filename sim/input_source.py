@@ -29,15 +29,17 @@ class InputSource:
 
     def __init__(self, source: str, target_fps: float = 30.0,
                  crop_top_half: bool = False,
-                 crop_region: tuple[float, float] | None = None):
+                 crop_region: tuple[float, float] | None = None,
+                 speed: float = 1.0):
         """
-        crop_region: (y_start_ratio, y_end_ratio) — vd (0.2, 0.8) lấy 20%-80% chiều cao.
-        crop_top_half: shortcut cho (0.0, 0.5). crop_region ưu tiên hơn.
+        crop_region: (y_start_ratio, y_end_ratio) — vd (0.2, 0.8)
+        speed: tốc độ phát video (1.0=bình thường, 1.5=nhanh 1.5x, 2.0=2x)
         """
         self._source = source
         self._target_fps = target_fps
         self._crop_region = crop_region
         self._crop = crop_top_half and crop_region is None
+        self._speed = max(0.1, speed)
         self._cap: cv2.VideoCapture | None = None
         self._frame_idx = 0
 
@@ -79,8 +81,8 @@ class InputSource:
     def fps(self) -> float:
         if self._cap:
             fps = self._cap.get(cv2.CAP_PROP_FPS)
-            return fps if fps > 0 else self._target_fps
-        return self._target_fps
+            return (fps if fps > 0 else self._target_fps) * self._speed
+        return self._target_fps * self._speed
 
     @property
     def is_webcam(self) -> bool:

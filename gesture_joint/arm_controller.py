@@ -26,15 +26,18 @@ class JointController:
 
     dry_run=True: print commands without sending (testing without robot).
     SDK indices (NOT physical names due to SDK naming bug):
-      2=LeftPitch, 3=LeftRoll, 4=LeftElbowPitch, 6=RightPitch, 7=RightRoll, 8=RightElbowPitch
+      2=LeftPitch, 3=LeftRoll, 4=LeftElbowPitch, 5=LeftElbowYaw
+      6=RightPitch, 7=RightRoll, 8=RightElbowPitch, 9=RightElbowYaw
     """
 
-    _L_PITCH  = 2
-    _L_ROLL   = 3
-    _L_ELBOW  = 4   # kLeftYaw in SDK = Elbow Pitch physically
-    _R_PITCH  = 6
-    _R_ROLL   = 7
-    _R_ELBOW  = 8   # kRightYaw in SDK = Elbow Pitch physically
+    _L_PITCH     = 2
+    _L_ROLL      = 3
+    _L_ELBOW     = 4   # kLeftYaw = Elbow Pitch
+    _L_ELBOW_YAW = 5   # kLeftElbow = Elbow Yaw (forearm rotation)
+    _R_PITCH     = 6
+    _R_ROLL      = 7
+    _R_ELBOW     = 8   # kRightYaw = Elbow Pitch
+    _R_ELBOW_YAW = 9   # kRightElbow = Elbow Yaw
 
     def __init__(self, cfg_path: str = 'gesture_joint/configs/joint_limits.yaml',
                  ip: str = '', dry_run: bool = True):
@@ -59,23 +62,23 @@ class JointController:
             return False
 
         if self._dry_run:
-            print(f"[DRY] L pitch={angles.l_shoulder_pitch:+.3f} "
-                  f"roll={angles.l_shoulder_roll:+.3f} "
-                  f"elbow={angles.l_elbow_pitch:+.3f} | "
-                  f"R pitch={angles.r_shoulder_pitch:+.3f} "
-                  f"roll={angles.r_shoulder_roll:+.3f} "
-                  f"elbow={angles.r_elbow_pitch:+.3f} | "
-                  f"head yaw={angles.head_yaw:+.3f} pitch={angles.head_pitch:+.3f}")
+            print(f"[DRY] L p={angles.l_shoulder_pitch:+.2f} r={angles.l_shoulder_roll:+.2f} "
+                  f"ep={angles.l_elbow_pitch:+.2f} ey={angles.l_elbow_yaw:+.2f} | "
+                  f"R p={angles.r_shoulder_pitch:+.2f} r={angles.r_shoulder_roll:+.2f} "
+                  f"ep={angles.r_elbow_pitch:+.2f} ey={angles.r_elbow_yaw:+.2f} | "
+                  f"head y={angles.head_yaw:+.2f} p={angles.head_pitch:+.2f}")
             return True
 
         d = self._duration_ms
         ok = (self._arm
-              .ControlArm(self._L_PITCH, angles.l_shoulder_pitch, d)
-              .ControlArm(self._L_ROLL,  angles.l_shoulder_roll,  d)
-              .ControlArm(self._L_ELBOW, angles.l_elbow_pitch,    d)
-              .ControlArm(self._R_PITCH, angles.r_shoulder_pitch, d)
-              .ControlArm(self._R_ROLL,  angles.r_shoulder_roll,  d)
-              .ControlArm(self._R_ELBOW, angles.r_elbow_pitch,    d)
+              .ControlArm(self._L_PITCH,     angles.l_shoulder_pitch, d)
+              .ControlArm(self._L_ROLL,      angles.l_shoulder_roll,  d)
+              .ControlArm(self._L_ELBOW,     angles.l_elbow_pitch,    d)
+              .ControlArm(self._L_ELBOW_YAW, angles.l_elbow_yaw,      d)
+              .ControlArm(self._R_PITCH,     angles.r_shoulder_pitch, d)
+              .ControlArm(self._R_ROLL,      angles.r_shoulder_roll,  d)
+              .ControlArm(self._R_ELBOW,     angles.r_elbow_pitch,    d)
+              .ControlArm(self._R_ELBOW_YAW, angles.r_elbow_yaw,      d)
               .Finish())
         self._loco.RotateHead(angles.head_pitch, angles.head_yaw)
         return ok

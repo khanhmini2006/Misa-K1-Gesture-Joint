@@ -27,9 +27,9 @@ def angles_to_mujoco(model, data, angles: JointAngles):
     mapping = {
         0: angles.head_yaw,         1: angles.head_pitch,
         2: angles.l_shoulder_pitch, 3: angles.l_shoulder_roll,
-        4: angles.l_elbow_pitch,    5: 0.0,
+        4: angles.l_elbow_pitch,    5: angles.l_elbow_yaw,
         6: angles.r_shoulder_pitch, 7: angles.r_shoulder_roll,
-        8: angles.r_elbow_pitch,    9: 0.0,
+        8: angles.r_elbow_pitch,    9: angles.r_elbow_yaw,
     }
     for joint_idx, val in mapping.items():
         mj_idx = joint_idx + 1

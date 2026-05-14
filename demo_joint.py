@@ -121,7 +121,8 @@ def main(args):
     current = JointAngles(valid=True)
 
     with mujoco.viewer.launch_passive(model, data) as viewer, \
-         InputSource(args.input, crop_region=cr) as src:
+         InputSource(args.input, crop_region=cr,
+                     speed=getattr(args, 'speed', 1.0)) as src:
         for frame_obj in src:
             if not viewer.is_running():
                 break
@@ -183,6 +184,8 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser(description="Gesture Joint Demo")
     p.add_argument('--input',       required=True)
     p.add_argument('--crop-region', default=None, dest='crop_region')
+    p.add_argument('--speed',       default=1.0, type=float,
+                   help='Tốc độ video (1.0=bình thường, 1.5=nhanh 1.5x)')
     a = p.parse_args()
     try:
         main(a)

@@ -12,3 +12,9 @@ head:
   pitch_scale: 0.6
   yaw_max:     0.785
   pitch_max:   0.400
+
+elbow_yaw:
+  # Scale factor for elbow yaw estimate.
+  # Raw monocular value is noisy — scale down to reduce jitter.
+  # 0.3 = 30% of computed value, keeps relative motion visible without over-rotating.
+  gain: 0.3

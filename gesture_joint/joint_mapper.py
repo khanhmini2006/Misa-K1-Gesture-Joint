@@ -34,9 +34,11 @@ class JointAngles:
     l_shoulder_pitch: float = 0.0
     l_shoulder_roll:  float = -1.570   # HOME: arms down
     l_elbow_pitch:    float = 0.0
+    l_elbow_yaw:      float = 0.0      # forearm rotation (now computed)
     r_shoulder_pitch: float = 0.0
     r_shoulder_roll:  float = +1.570   # HOME: arms down (mirror)
     r_elbow_pitch:    float = 0.0
+    r_elbow_yaw:      float = 0.0      # forearm rotation (now computed)
     head_pitch:       float = 0.0
     head_yaw:         float = 0.0
     valid:            bool  = False
@@ -51,6 +53,7 @@ class JointMapper:
         self._head_pitch_scale = params['head']['pitch_scale']
         self._head_yaw_max     = params['head']['yaw_max']
         self._head_pitch_max   = params['head']['pitch_max']
+        self._elbow_yaw_gain   = params.get('elbow_yaw', {}).get('gain', 0.3)
 
     @classmethod
     def from_config(cls, limits_path: str, params_path: str) -> 'JointMapper':
@@ -65,10 +68,10 @@ class JointMapper:
             return JointAngles(valid=False)
         lm = pose.landmarks
         try:
-            l_sp, l_sr, l_ep = self._arm_angles(
+            l_sp, l_sr, l_ep, l_ey = self._arm_angles(
                 lm[int(LM.LEFT_SHOULDER)], lm[int(LM.LEFT_ELBOW)],
                 lm[int(LM.LEFT_WRIST)], side='left')
-            r_sp, r_sr, r_ep = self._arm_angles(
+            r_sp, r_sr, r_ep, r_ey = self._arm_angles(
                 lm[int(LM.RIGHT_SHOULDER)], lm[int(LM.RIGHT_ELBOW)],
                 lm[int(LM.RIGHT_WRIST)], side='right')
             h_yaw, h_pitch = self._head_angles(
@@ -77,13 +80,16 @@ class JointMapper:
             return JointAngles(valid=False)
 
         return JointAngles(
-            l_shoulder_pitch=l_sp, l_shoulder_roll=l_sr, l_elbow_pitch=l_ep,
-            r_shoulder_pitch=r_sp, r_shoulder_roll=r_sr, r_elbow_pitch=r_ep,
-            head_pitch=h_pitch, head_yaw=h_yaw, valid=True,
+            l_shoulder_pitch=l_sp, l_shoulder_roll=l_sr,
+            l_elbow_pitch=l_ep,    l_elbow_yaw=l_ey,
+            r_shoulder_pitch=r_sp, r_shoulder_roll=r_sr,
+            r_elbow_pitch=r_ep,    r_elbow_yaw=r_ey,
+            head_pitch=h_pitch,    head_yaw=h_yaw, valid=True,
         )
 
     def _arm_angles(self, shoulder: np.ndarray, elbow: np.ndarray,
-                     wrist: np.ndarray, side: str) -> tuple[float, float, float]:
+                     wrist: np.ndarray, side: str) -> tuple[float, float, float, float]:
+        """Returns (shoulder_pitch, shoulder_roll, elbow_pitch, elbow_yaw)."""
         upper_arm = elbow - shoulder
         forearm   = wrist - elbow
 
@@ -91,40 +97,57 @@ class JointMapper:
         n_fa = np.linalg.norm(forearm)
         if n_ua < 1e-6 or n_fa < 1e-6:
             home_roll = self._lim[f'{side[0]}_shoulder_roll']['home']
-            return 0.0, home_roll, 0.0
+            return 0.0, home_roll, 0.0, 0.0
 
         ua_n = upper_arm / n_ua
         fa_n = forearm   / n_fa
 
-        # Shoulder Roll: angle from DOWN (+Y is DOWN in MP world frame)
-        # K1 convention: roll=0 → arm horizontal (T-pose), roll=-π/2 → arm down (left HOME)
-        # Derivation:
-        #   left:  arm DOWN → ua_n=[0,+1,0] → want -π/2
-        #          arm HORIZONTAL → ua_n=[+1,0,0] → want 0
-        #          formula: atan2(ua_n.x, ua_n.y) - π/2
-        #   right: arm DOWN → ua_n=[0,+1,0] → want +π/2 (mirror)
-        #          arm HORIZONTAL → ua_n=[-1,0,0] → want 0
-        #          formula: π/2 - atan2(-ua_n.x, ua_n.y)
+        # Shoulder Roll
         if side == 'left':
             shoulder_roll = math.atan2(ua_n[0], ua_n[1]) - math.pi / 2
         else:
             shoulder_roll = math.pi / 2 - math.atan2(-ua_n[0], ua_n[1])
 
-        # Shoulder Pitch: forward/backward swing
-        # FIX: dùng max(sqrt(x²+y²), ε) làm denominator thay vì ua_n.y
-        # Lý do: atan2(-z, y) bị singularity khi y≈0 (tay ngang → z-noise thống trị)
-        # sqrt(x²+y²) ổn định hơn; epsilon 1e-4 handle case arm hướng thẳng camera
+        # Shoulder Pitch (fixed singularity: use sqrt(x²+y²) as denominator)
         xy_mag = math.sqrt(ua_n[0]**2 + ua_n[1]**2)
         shoulder_pitch = math.atan2(-ua_n[2], max(xy_mag, 1e-4))
 
-        # Elbow Pitch: angle between upper arm and forearm
+        # Elbow Pitch: bend angle between upper arm and forearm
         cos_angle = float(np.clip(np.dot(ua_n, fa_n), -1.0, 1.0))
         elbow_pitch = math.acos(cos_angle)
+
+        # Elbow Yaw: forearm rotation around upper arm axis (pronation/supination)
+        # Algorithm: project forearm onto plane perpendicular to upper arm,
+        # then measure signed angle from a reference direction (Z toward camera).
+        #
+        # fa_perp = forearm component perpendicular to upper arm
+        fa_perp = fa_n - np.dot(fa_n, ua_n) * ua_n
+        n_perp  = np.linalg.norm(fa_perp)
+
+        if n_perp > 0.05:   # enough perpendicular component to estimate yaw
+            fa_perp_n = fa_perp / n_perp
+
+            # Reference: Z axis (toward camera in MP frame) projected onto perp plane
+            z_ref  = np.array([0.0, 0.0, 1.0])
+            z_proj = z_ref - np.dot(z_ref, ua_n) * ua_n
+            n_zp   = np.linalg.norm(z_proj)
+
+            if n_zp > 0.05:
+                z_proj_n = z_proj / n_zp
+                cos_ey   = float(np.clip(np.dot(z_proj_n, fa_perp_n), -1.0, 1.0))
+                cross    = np.cross(z_proj_n, fa_perp_n)
+                sign     = float(np.sign(np.dot(cross, ua_n)))
+                elbow_yaw = math.acos(cos_ey) * (sign if sign != 0 else 1.0)
+            else:
+                elbow_yaw = 0.0
+        else:
+            elbow_yaw = 0.0   # arm nearly straight — yaw undefined, keep 0
 
         shoulder_pitch = self._clip(shoulder_pitch, f'{side[0]}_shoulder_pitch')
         shoulder_roll  = self._clip(shoulder_roll,  f'{side[0]}_shoulder_roll')
         elbow_pitch    = self._clip(elbow_pitch,    f'{side[0]}_elbow_pitch')
-        return shoulder_pitch, shoulder_roll, elbow_pitch
+        elbow_yaw      = self._clip(elbow_yaw * self._elbow_yaw_gain, f'{side[0]}_elbow_yaw')
+        return shoulder_pitch, shoulder_roll, elbow_pitch, elbow_yaw
 
     def _head_angles(self, nose: np.ndarray, l_ear: np.ndarray,
                      r_ear: np.ndarray) -> tuple[float, float]:

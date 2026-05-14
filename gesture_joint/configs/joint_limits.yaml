@@ -1,7 +1,7 @@
 # gesture_joint/configs/joint_limits.yaml
-# ⚠️ SDK ArmJoint enum có tên nhầm — dùng index, không dùng tên
-# kLeftYaw=4 = URDF Left_Elbow_Pitch (SDK naming bug)
-# kLeftElbow=5 = URDF Left_Elbow_Yaw (fixed=0)
+# SDK ArmJoint enum naming bug: use index, not name
+# kLeftYaw=4  = URDF Left_Elbow_Pitch
+# kLeftElbow=5 = URDF Left_Elbow_Yaw (now computed, not fixed)
 
 joints:
   l_shoulder_pitch:
@@ -30,7 +30,11 @@ joints:
 
   l_elbow_yaw:
     sdk_idx: 5
-    fixed: 0.0
+    urdf_min: -2.440
+    urdf_max:  0.000
+    safe_min: -1.500
+    safe_max:  0.000
+    home: 0.0
 
   r_shoulder_pitch:
     sdk_idx: 6
@@ -58,7 +62,11 @@ joints:
 
   r_elbow_yaw:
     sdk_idx: 9
-    fixed: 0.0
+    urdf_min:  0.000
+    urdf_max: +2.440
+    safe_min:  0.000
+    safe_max: +1.500
+    home: 0.0
 
   head_pitch:
     safe_min: -0.349
