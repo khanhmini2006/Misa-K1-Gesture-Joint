@@ -48,7 +48,7 @@ class AsyncPoseEstimator:
         if not os.path.exists(model_path):
             raise FileNotFoundError(
                 f"Model not found: {model_path}\n"
-                "Download: wget -O gesture_imitation/configs/pose_landmarker_lite.task "
+                "Download: wget -O gesture_joint/configs/pose_landmarker_lite.task "
                 "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
                 "pose_landmarker_lite/float16/latest/pose_landmarker_lite.task"
             )
