@@ -1,20 +1,7 @@
 import sys, pytest, math
 sys.path.insert(0, '..')
 from gesture_joint.one_euro_filter import OneEuroFilter, MultiJointFilter
-
-# Stub JointAngles for testing (Task 3 will provide the real one)
-from dataclasses import dataclass
-@dataclass
-class JointAngles:
-    l_shoulder_pitch: float = 0.0
-    l_shoulder_roll:  float = -1.570
-    l_elbow_pitch:    float = 0.0
-    r_shoulder_pitch: float = 0.0
-    r_shoulder_roll:  float = +1.570
-    r_elbow_pitch:    float = 0.0
-    head_pitch:       float = 0.0
-    head_yaw:         float = 0.0
-    valid:            bool  = False
+from gesture_joint.joint_mapper import JointAngles  # use real dataclass
 
 
 def test_filter_reduces_noise_when_stationary():
