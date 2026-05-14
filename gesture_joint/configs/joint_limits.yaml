@@ -1,0 +1,73 @@
+# gesture_joint/configs/joint_limits.yaml
+# ⚠️ SDK ArmJoint enum có tên nhầm — dùng index, không dùng tên
+# kLeftYaw=4 = URDF Left_Elbow_Pitch (SDK naming bug)
+# kLeftElbow=5 = URDF Left_Elbow_Yaw (fixed=0)
+
+joints:
+  l_shoulder_pitch:
+    sdk_idx: 2
+    urdf_min: -3.316
+    urdf_max: +1.220
+    safe_min: -1.570
+    safe_max: +1.220
+    home: 0.0
+
+  l_shoulder_roll:
+    sdk_idx: 3
+    urdf_min: -1.740
+    urdf_max: +1.570
+    safe_min: -1.570
+    safe_max: +1.000
+    home: -1.570
+
+  l_elbow_pitch:
+    sdk_idx: 4
+    urdf_min: -2.270
+    urdf_max: +2.270
+    safe_min: 0.000
+    safe_max: +2.000
+    home: 0.0
+
+  l_elbow_yaw:
+    sdk_idx: 5
+    fixed: 0.0
+
+  r_shoulder_pitch:
+    sdk_idx: 6
+    urdf_min: -3.316
+    urdf_max: +1.220
+    safe_min: -1.570
+    safe_max: +1.220
+    home: 0.0
+
+  r_shoulder_roll:
+    sdk_idx: 7
+    urdf_min: -1.570
+    urdf_max: +1.740
+    safe_min: -1.000
+    safe_max: +1.570
+    home: +1.570
+
+  r_elbow_pitch:
+    sdk_idx: 8
+    urdf_min: -2.270
+    urdf_max: +2.270
+    safe_min: 0.000
+    safe_max: +2.000
+    home: 0.0
+
+  r_elbow_yaw:
+    sdk_idx: 9
+    fixed: 0.0
+
+  head_pitch:
+    safe_min: -0.349
+    safe_max: +0.500
+
+  head_yaw:
+    safe_min: -0.785
+    safe_max: +0.785
+
+control:
+  hz: 10
+  duration_ms: 80

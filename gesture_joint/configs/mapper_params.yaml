@@ -1,0 +1,14 @@
+body_proportion:
+  robot_upper_arm: 0.069
+  robot_forearm:   0.044
+
+one_euro:
+  min_cutoff: 0.8
+  beta:        0.01
+  d_cutoff:    1.0
+
+head:
+  yaw_scale:   0.5
+  pitch_scale: 0.6
+  yaw_max:     0.785
+  pitch_max:   0.400
