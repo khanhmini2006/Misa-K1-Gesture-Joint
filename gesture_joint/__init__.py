@@ -1,1 +1,10 @@
-"""Gesture Imitation Joint-Based — Booster K1 Geek."""
+"""Gesture Imitation Joint-Based — Booster K1 Geek.
+
+Pipeline: AsyncPoseEstimator → JointMapper → MultiJointFilter → JointController
+
+Modules:
+    pose_estimator  - MediaPipe LIVE_STREAM (AsyncPoseEstimator + PoseResult)
+    joint_mapper    - Geometric atan2 → JointAngles (8 DOF)
+    one_euro_filter - Adaptive per-joint smoother (MultiJointFilter)
+    arm_controller  - SDK ArmController + RotateHead wrapper (JointController)
+"""
