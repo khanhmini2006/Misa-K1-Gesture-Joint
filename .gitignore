@@ -2,7 +2,7 @@ __pycache__/
 *.pyc
 *.pyo
 .venv/
-*.task
+# MediaPipe models tracked in repo (needed for deployment)
+# *.task
 *.egg-info/
 .DS_Store
-
