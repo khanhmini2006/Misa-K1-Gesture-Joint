@@ -364,11 +364,23 @@ def draw_panel(angles: JointAngles, fps: float, pose_ok: bool,
 
 
 def run_demo(source: str, speed: float) -> bool:
-    """Chạy demo. Returns True nếu user muốn reselect source."""
+    """Run demo with feedback loop. Returns True if user wants to reselect source."""
+    from gesture_joint.arm_controller import JointController
+    from gesture_joint.feedback_controller import FeedbackControllerDryRun, FAULT_NONE
+    from demo_joint import (angles_to_cmd_dict, cmd_dict_to_angles,
+                             draw_feedback_panel, draw_skeleton)
+
     mapper = JointMapper.from_config(
         os.path.join(CFG_DIR, 'joint_limits.yaml'),
         os.path.join(CFG_DIR, 'mapper_params.yaml'))
     filt   = MultiJointFilter()
+
+    # Feedback: dry-run (simulated tracking with noise)
+    fb   = FeedbackControllerDryRun(noise_std=0.015)
+    fb.start()
+    ctrl = JointController(cfg_path=os.path.join(CFG_DIR, 'joint_limits.yaml'),
+                           dry_run=True, feedback=fb)
+
     model  = mujoco.MjModel.from_xml_path(XML_PATH)
     data   = mujoco.MjData(model)
     angles_to_mujoco(model, data, JointAngles(valid=True))
@@ -388,7 +400,10 @@ def run_demo(source: str, speed: float) -> bool:
     cv2.namedWindow(win, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
 
     fps_times = []; det_ok = 0; det_total = 0; ts = 0
-    current = JointAngles(valid=True)
+    commanded  = JointAngles(valid=True)
+    corrected  = JointAngles(valid=True)
+    errors: dict = {i: 0.0 for i in range(2, 10)}
+    feedback_on = True
     reselect = False
 
     with mujoco.viewer.launch_passive(model, data) as viewer, \
@@ -400,15 +415,29 @@ def run_demo(source: str, speed: float) -> bool:
             t0  = time.monotonic()
             bgr = frame_obj.bgr
 
+            # Pose estimation
             pose = est.process(bgr)
             det_total += 1
             if pose.valid:
                 det_ok += 1
                 raw = mapper.compute(pose)
                 ts += 33
-                current = filt.update(raw, timestamp=ts * 0.001)
+                commanded = filt.update(raw, timestamp=ts * 0.001)
 
-            angles_to_mujoco(model, data, current)
+            # Feedback loop: correct before sending
+            fault = fb.get_fault()
+            if feedback_on and commanded.valid and fault == FAULT_NONE:
+                q_target    = angles_to_cmd_dict(commanded)
+                q_corrected = fb.correct(q_target)
+                corrected   = cmd_dict_to_angles(q_corrected, commanded)
+                errors      = fb.get_error(q_target)
+                ctrl.send(corrected)
+            else:
+                corrected = commanded
+                errors    = {i: 0.0 for i in range(2, 10)}
+
+            # MuJoCo shows corrected angles
+            angles_to_mujoco(model, data, corrected)
             viewer.sync()
 
             rgb = cv2.cvtColor(cv2.resize(bgr, (480, 480)), cv2.COLOR_BGR2RGB)
@@ -430,14 +459,19 @@ def run_demo(source: str, speed: float) -> bool:
                 fps_times.pop(0)
             fps = 1 / (sum(fps_times)/len(fps_times)) if fps_times else 0
 
-            panel = draw_panel(current, fps, pose.valid,
-                               det_ok / max(det_total, 1) * 100,
-                               source, speed, disp.shape[0])
+            panel = draw_feedback_panel(
+                commanded, corrected, errors, fault, feedback_on,
+                fps, pose.valid,
+                det_ok / max(det_total, 1) * 100,
+                disp.shape[0])
             cv2.imshow(win, np.hstack([disp, panel]))
 
             key = cv2.waitKey(1) & 0xFF
             if key in (ord('q'), 27):
                 break
+            elif key in (ord('f'), ord('F')):
+                feedback_on = not feedback_on
+                fb.clear_fault()
             elif key in (ord('r'), ord('R')):
                 reselect = True
                 break
@@ -447,6 +481,7 @@ def run_demo(source: str, speed: float) -> bool:
                 if rem > 0:
                     time.sleep(rem)
 
+    fb.stop()
     est.close()
     lm2d_det.close()
     cv2.destroyWindow(win)
