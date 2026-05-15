@@ -7,7 +7,12 @@ from typing import Callable
 from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision as mp_vision
 
+# Full model gives ~20% better landmark accuracy vs Lite (especially Z depth)
+# Lite: 5.6MB, ~20-40ms on aarch64 | Full: 9.0MB, ~50-80ms on aarch64
 _DEFAULT_MODEL = os.path.join(
+    os.path.dirname(__file__), "configs", "pose_landmarker_full.task"
+)
+_LITE_MODEL = os.path.join(
     os.path.dirname(__file__), "configs", "pose_landmarker_lite.task"
 )
 
@@ -18,7 +23,7 @@ REQUIRED_IDX = [int(x) for x in [
     LM.LEFT_ELBOW, LM.RIGHT_ELBOW,
     LM.LEFT_WRIST, LM.RIGHT_WRIST,
 ]]
-MIN_VISIBILITY = 0.4
+MIN_VISIBILITY = 0.35  # Full model has better confidence — can use lower threshold
 
 
 @dataclass
@@ -50,7 +55,7 @@ class AsyncPoseEstimator:
                 f"Model not found: {model_path}\n"
                 "Download: wget -O gesture_joint/configs/pose_landmarker_lite.task "
                 "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
-                "pose_landmarker_lite/float16/latest/pose_landmarker_lite.task"
+                "pose_landmarker_full/float16/latest/pose_landmarker_full.task"
             )
 
         options = mp_vision.PoseLandmarkerOptions(

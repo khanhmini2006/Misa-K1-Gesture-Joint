@@ -385,7 +385,7 @@ def run_demo(source: str, speed: float) -> bool:
     data   = mujoco.MjData(model)
     angles_to_mujoco(model, data, JointAngles(valid=True))
 
-    model_path = os.path.join(CFG_DIR, 'pose_landmarker_lite.task')
+    model_path = os.path.join(CFG_DIR, 'pose_landmarker_full.task')
     opts = mp_vision.PoseLandmarkerOptions(
         base_options=mp_python.BaseOptions(model_asset_path=model_path),
         running_mode=mp_vision.RunningMode.IMAGE, num_poses=1,
