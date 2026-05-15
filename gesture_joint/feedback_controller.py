@@ -1,8 +1,8 @@
 """Feedback controller for Booster K1 gesture imitation.
 
-Layer 1: EMA state estimation — smooth noisy joint readings from LowStateSubscriber
-Layer 2: Position error correction — prevent drift accumulation
-Layer 3: Safety monitor — temperature, fall detection, torque limits
+Layer 1: EMA state estimation - smooth noisy joint readings from LowStateSubscriber
+Layer 2: Position error correction - prevent drift accumulation
+Layer 3: Safety monitor - temperature, fall detection, torque limits
 
 Usage:
     fb = FeedbackController(cfg_path='gesture_joint/configs/joint_limits.yaml')
@@ -55,16 +55,16 @@ class JointState:
 class FeedbackController:
     """3-layer feedback for gesture imitation.
 
-    Layer 1 — EMA state estimation:
+    Layer 1 - EMA state estimation:
         Smooths noisy q readings from LowState (50Hz) with alpha=0.3.
         Provides clean q_actual for error computation.
 
-    Layer 2 — Position error correction:
+    Layer 2 - Position error correction:
         Before sending command: q_cmd = q_target + gain * (q_target - q_actual)
         Prevents drift accumulation over time.
-        gain=0.15: conservative — avoids oscillation at 10Hz control rate.
+        gain=0.15: conservative - avoids oscillation at 10Hz control rate.
 
-    Layer 3 — Safety monitor:
+    Layer 3 - Safety monitor:
         Checks every LowState callback (50Hz):
           - Temperature > warn_temp (60C): log warning
           - Temperature > stop_temp (65C): set fault
@@ -104,7 +104,7 @@ class FeedbackController:
         self._fall_sub = None
 
         if not SDK_AVAILABLE:
-            print("[FeedbackCtrl] SDK not available — state estimation disabled")
+            print("[FeedbackCtrl] SDK not available - state estimation disabled")
 
     # ── Public API ────────────────────────────────────────────────────────────
 
@@ -119,7 +119,7 @@ class FeedbackController:
                 self._fall_sub.Init()
                 print("[FeedbackCtrl] Subscribed to LowState @ 50Hz")
             except Exception as e:
-                print(f"[FeedbackCtrl] Subscribe failed: {e} — running without feedback")
+                print(f"[FeedbackCtrl] Subscribe failed: {e} - running without feedback")
         else:
             print("[FeedbackCtrl] Dry-run: no real feedback")
 
@@ -235,7 +235,7 @@ class FeedbackController:
                 self._fault = FAULT_OVERHEAT
                 return
             elif t >= self.TEMP_WARN:
-                # Warning only — log but don't fault
+                # Warning only - log but don't fault
                 pass  # caller can poll get_state().temp
 
         # Torque check
@@ -260,6 +260,7 @@ class FeedbackControllerDryRun:
         self._q_sim = np.zeros(10)
         self._q_sim[3] = -1.570   # left shoulder roll HOME
         self._q_sim[7] = +1.570   # right shoulder roll HOME
+        self._fault = FAULT_NONE  # fault state (same as real controller)
 
     def start(self) -> None:
         print("[FeedbackCtrl] Dry-run mode (simulated perfect tracking + noise)")
@@ -283,13 +284,13 @@ class FeedbackControllerDryRun:
         return corrected
 
     def is_safe(self) -> bool:
-        return True
+        return self._fault == FAULT_NONE
 
     def get_fault(self) -> str:
-        return ""
+        return self._fault
 
     def clear_fault(self) -> None:
-        pass
+        self._fault = FAULT_NONE
 
     def get_state(self) -> JointState:
         s = JointState()

@@ -67,7 +67,7 @@ class JointController:
             self._arm = None
             self._loco = None
             if not SDK_AVAILABLE:
-                print("[JointCtrl] SDK not available — dry-run mode")
+                print("[JointCtrl] SDK not available - dry-run mode")
 
     def send(self, angles: JointAngles) -> bool:
         if not angles.valid:
@@ -76,7 +76,7 @@ class JointController:
         # Layer 3: safety check before sending
         if self._feedback and not self._feedback.is_safe():
             fault = self._feedback.get_fault()
-            print(f"[JointCtrl] SAFETY FAULT: {fault} — command blocked")
+            print(f"[JointCtrl] SAFETY FAULT: {fault} - command blocked")
             return False
 
         # Layer 2: apply position error correction if feedback available
