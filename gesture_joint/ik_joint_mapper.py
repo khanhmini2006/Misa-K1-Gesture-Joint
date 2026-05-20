@@ -88,12 +88,13 @@ class IKJointMapper:
             np.zeros(len(self._chain_l.links)), full_kinematics=True)
         fk_zero_r = self._chain_r.forward_kinematics(
             np.zeros(len(self._chain_r.links)), full_kinematics=True)
-        self._shoulder_l = fk_zero_l[1][:3, 3].copy()
-        self._shoulder_r = fk_zero_r[1][:3, 3].copy()
+        # shoulder_ROLL joint (index 2) là pivot thực — dùng làm IK origin
+        self._shoulder_l = fk_zero_l[2][:3, 3].copy()
+        self._shoulder_r = fk_zero_r[2][:3, 3].copy()
 
-        # Robot arm total length from FK (shoulder to wrist at T-pose)
+        # Robot arm length từ shoulder_ROLL (index 2) đến wrist (index 4)
         robot_arm_length = np.linalg.norm(
-            fk_zero_l[4][:3, 3] - fk_zero_l[1][:3, 3])
+            fk_zero_l[4][:3, 3] - fk_zero_l[2][:3, 3])
         self._scale = robot_arm_length / human_arm_length
 
         # Warm-start: lưu solution trước để tránh IK nhảy lung tung

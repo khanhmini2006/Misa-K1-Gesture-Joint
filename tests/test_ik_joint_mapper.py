@@ -134,3 +134,21 @@ def test_symmetry_mirrored_pose():
     assert abs(angles.l_shoulder_pitch - angles.r_shoulder_pitch) < 0.1
     assert abs(angles.l_shoulder_roll  + angles.r_shoulder_roll)  < 0.2
     assert abs(angles.l_elbow_pitch    - angles.r_elbow_pitch)    < 0.1
+
+
+def test_tpose_pitch_near_zero():
+    """T-pose: shoulder_pitch phải gần 0 (không phải 64° như khi dùng sai offset)."""
+    lm = {
+        int(LM.LEFT_SHOULDER): np.array([0.0, 0.0, 0.0]),
+        int(LM.LEFT_ELBOW):    np.array([0.2, 0.0, 0.0]),
+        int(LM.LEFT_WRIST):    np.array([0.4, 0.0, 0.0]),
+        int(LM.RIGHT_SHOULDER):np.array([0.0, 0.0, 0.0]),
+        int(LM.RIGHT_ELBOW):   np.array([-0.2, 0.0, 0.0]),
+        int(LM.RIGHT_WRIST):   np.array([-0.4, 0.0, 0.0]),
+    }
+    angles = _mapper().compute(_pose(lm))
+    assert angles.valid
+    assert abs(angles.l_shoulder_pitch) < 0.3, \
+        f"T-pose pitch should be ~0, got {angles.l_shoulder_pitch:.3f} rad ({math.degrees(angles.l_shoulder_pitch):.1f}deg)"
+    assert abs(angles.r_shoulder_pitch) < 0.3, \
+        f"T-pose pitch should be ~0, got {angles.r_shoulder_pitch:.3f} rad ({math.degrees(angles.r_shoulder_pitch):.1f}deg)"
