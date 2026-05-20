@@ -58,14 +58,15 @@ _ROLL_IDX  = 2
 class IKJointMapper:
     """Map MediaPipe landmarks → K1 JointAngles via IK solver."""
 
+    _ARM_LEN_ALPHA = 0.05
+    _ARM_LEN_MIN   = 0.35   # m
+    _ARM_LEN_MAX   = 0.80   # m
+    _ARM_LEN_INIT  = 0.55   # m
+
     def __init__(self, limits: dict, urdf_path: str,
-                 human_arm_length: float = 0.55,
                  elbow_yaw_gain: float = 0.3):
         self._lim = limits['joints']
         self._elbow_yaw_gain = elbow_yaw_gain
-
-        if human_arm_length <= 0:
-            raise ValueError(f"human_arm_length must be > 0, got {human_arm_length}")
 
         try:
             self._chain_l = ikpy.chain.Chain.from_urdf_file(
@@ -93,9 +94,12 @@ class IKJointMapper:
         self._shoulder_r = fk_zero_r[2][:3, 3].copy()
 
         # Robot arm length từ shoulder_ROLL (index 2) đến wrist (index 4)
-        robot_arm_length = np.linalg.norm(
+        self._robot_arm_length = np.linalg.norm(
             fk_zero_l[4][:3, 3] - fk_zero_l[2][:3, 3])
-        self._scale = robot_arm_length / human_arm_length
+
+        # EMA state cho dynamic arm length — per arm
+        self._arm_len_l: float = self._ARM_LEN_INIT
+        self._arm_len_r: float = self._ARM_LEN_INIT
 
         # Warm-start: lưu solution trước để tránh IK nhảy lung tung
         self._prev_l = np.zeros(len(self._chain_l.links))
@@ -103,13 +107,10 @@ class IKJointMapper:
 
     @classmethod
     def from_config(cls, limits_path: str, urdf_path: str,
-                    human_arm_length: float = 0.55,
                     elbow_yaw_gain: float = 0.3) -> 'IKJointMapper':
         with open(limits_path) as f:
             limits = yaml.safe_load(f)
-        return cls(limits, urdf_path,
-                   human_arm_length=human_arm_length,
-                   elbow_yaw_gain=elbow_yaw_gain)
+        return cls(limits, urdf_path, elbow_yaw_gain=elbow_yaw_gain)
 
     def compute(self, pose: PoseResult) -> JointAngles:
         if not pose.valid:
@@ -138,6 +139,7 @@ class IKJointMapper:
                    wrist: np.ndarray, chain: ikpy.chain.Chain,
                    shoulder_offset: np.ndarray,
                    side: str) -> tuple[float, float, float, float]:
+        scale = self._update_arm_length(shoulder, elbow, wrist, side)
         wrist_rel_mp = wrist - shoulder
 
         # MP frame → URDF robot frame (same mapping for both arms):
@@ -151,7 +153,7 @@ class IKJointMapper:
         ])
 
         # IK target is in chain (Trunk) frame, not shoulder-relative
-        ik_target_pos = shoulder_offset + wrist_rel_robot * self._scale
+        ik_target_pos = shoulder_offset + wrist_rel_robot * scale
 
         target_matrix = np.eye(4)
         target_matrix[:3, 3] = ik_target_pos
@@ -201,6 +203,21 @@ class IKJointMapper:
         elbow_pitch    = self._clip(elbow_pitch,    f'{side[0]}_elbow_pitch')
         elbow_yaw      = self._clip(elbow_yaw * self._elbow_yaw_gain, f'{side[0]}_elbow_yaw')
         return shoulder_pitch, shoulder_roll, elbow_pitch, elbow_yaw
+
+    def _update_arm_length(self, shoulder: np.ndarray, elbow: np.ndarray,
+                            wrist: np.ndarray, side: str) -> float:
+        """Tính dynamic arm length từ landmarks, EMA smooth. Returns scale factor."""
+        raw = (np.linalg.norm(elbow - shoulder) +
+               np.linalg.norm(wrist - elbow))
+        clamped = float(np.clip(raw, self._ARM_LEN_MIN, self._ARM_LEN_MAX))
+        if side == 'left':
+            self._arm_len_l = (self._ARM_LEN_ALPHA * clamped +
+                               (1 - self._ARM_LEN_ALPHA) * self._arm_len_l)
+            return self._robot_arm_length / self._arm_len_l
+        else:
+            self._arm_len_r = (self._ARM_LEN_ALPHA * clamped +
+                               (1 - self._ARM_LEN_ALPHA) * self._arm_len_r)
+            return self._robot_arm_length / self._arm_len_r
 
     def _compute_elbow_yaw(self, shoulder: np.ndarray, elbow: np.ndarray,
                             wrist: np.ndarray) -> float:

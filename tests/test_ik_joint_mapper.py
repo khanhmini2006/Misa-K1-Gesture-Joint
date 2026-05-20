@@ -152,3 +152,66 @@ def test_tpose_pitch_near_zero():
         f"T-pose pitch should be ~0, got {angles.l_shoulder_pitch:.3f} rad ({math.degrees(angles.l_shoulder_pitch):.1f}deg)"
     assert abs(angles.r_shoulder_pitch) < 0.3, \
         f"T-pose pitch should be ~0, got {angles.r_shoulder_pitch:.3f} rad ({math.degrees(angles.r_shoulder_pitch):.1f}deg)"
+
+
+def test_dynamic_arm_length_different_people():
+    """Người tay ngắn (0.40m) và người tay dài (0.65m) cùng gesture → roll chênh lệch < 10°."""
+    def _make_pose(arm_len: float):
+        return _pose({
+            int(LM.LEFT_SHOULDER): np.array([0.0, 0.0, 0.0]),
+            int(LM.LEFT_ELBOW):    np.array([0.0, arm_len/2, 0.0]),
+            int(LM.LEFT_WRIST):    np.array([0.0, arm_len, 0.0]),
+            int(LM.RIGHT_SHOULDER):np.array([0.0, 0.0, 0.0]),
+            int(LM.RIGHT_ELBOW):   np.array([0.0, arm_len/2, 0.0]),
+            int(LM.RIGHT_WRIST):   np.array([0.0, arm_len, 0.0]),
+        })
+
+    mapper_short = IKJointMapper.from_config(CFG, urdf_path=URDF)
+    mapper_long  = IKJointMapper.from_config(CFG, urdf_path=URDF)
+
+    # Feed nhiều frames để EMA hội tụ
+    for _ in range(60):
+        mapper_short.compute(_make_pose(0.40))
+        mapper_long.compute(_make_pose(0.65))
+
+    a_short = mapper_short.compute(_make_pose(0.40))
+    a_long  = mapper_long.compute(_make_pose(0.65))
+
+    assert a_short.valid and a_long.valid
+    diff = abs(a_short.l_shoulder_roll - a_long.l_shoulder_roll)
+    assert diff < math.radians(10), \
+        f"Roll diff should < 10deg for same gesture, got {math.degrees(diff):.1f}deg"
+
+
+def test_arm_length_ema_clamps_outlier():
+    """Measurement outlier (0.10m) không thay đổi arm_len quá 5cm."""
+    mapper = IKJointMapper.from_config(CFG, urdf_path=URDF)
+
+    normal_pose = _pose({
+        int(LM.LEFT_SHOULDER): np.array([0.0, 0.0, 0.0]),
+        int(LM.LEFT_ELBOW):    np.array([0.0, -0.25, 0.0]),
+        int(LM.LEFT_WRIST):    np.array([0.0, -0.50, 0.0]),
+        int(LM.RIGHT_SHOULDER):np.array([0.0, 0.0, 0.0]),
+        int(LM.RIGHT_ELBOW):   np.array([0.0, -0.25, 0.0]),
+        int(LM.RIGHT_WRIST):   np.array([0.0, -0.50, 0.0]),
+    })
+    outlier_pose = _pose({
+        int(LM.LEFT_SHOULDER): np.array([0.0, 0.0, 0.0]),
+        int(LM.LEFT_ELBOW):    np.array([0.0, -0.05, 0.0]),
+        int(LM.LEFT_WRIST):    np.array([0.0, -0.10, 0.0]),
+        int(LM.RIGHT_SHOULDER):np.array([0.0, 0.0, 0.0]),
+        int(LM.RIGHT_ELBOW):   np.array([0.0, -0.05, 0.0]),
+        int(LM.RIGHT_WRIST):   np.array([0.0, -0.10, 0.0]),
+    })
+
+    # Hội tụ EMA
+    for _ in range(30):
+        mapper.compute(normal_pose)
+    arm_before = mapper._arm_len_l
+
+    # 1 frame outlier
+    mapper.compute(outlier_pose)
+    arm_after = mapper._arm_len_l
+
+    assert abs(arm_after - arm_before) < 0.05, \
+        f"Outlier changed arm_len too much: {arm_before:.3f} -> {arm_after:.3f}"
