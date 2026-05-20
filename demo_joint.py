@@ -26,7 +26,8 @@ from mediapipe.tasks.python import vision as mp_vision
 from mediapipe.tasks.python.vision import PoseLandmark as LM
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gesture_joint.joint_mapper import JointMapper, JointAngles
+from gesture_joint.joint_mapper import JointAngles
+from gesture_joint.ik_joint_mapper import IKJointMapper
 from gesture_joint.one_euro_filter import MultiJointFilter
 from gesture_joint.arm_controller import JointController
 from gesture_joint.feedback_controller import (
@@ -94,92 +95,53 @@ def cmd_dict_to_angles(d: dict, base: JointAngles) -> JointAngles:
     )
 
 
-def draw_feedback_panel(commanded: JointAngles, corrected: JointAngles,
-                        errors: dict, fault: str, feedback_on: bool,
+def draw_feedback_panel(commanded: JointAngles,
+                        fault: str,
                         fps: float, pose_ok: bool, det_rate: float,
                         panel_h: int) -> np.ndarray:
-    pw = 340
+    pw = 280
     p  = np.full((panel_h, pw, 3), (20, 20, 30), dtype=np.uint8)
 
     def txt(s, x, y, c=(240,240,240), sc=0.45, th=1):
         cv2.putText(p, s, (x,y), cv2.FONT_HERSHEY_SIMPLEX, sc, c, th, cv2.LINE_AA)
 
-    # Header
     cv2.rectangle(p, (0,0), (pw,44), (40,40,55), -1)
-    txt("GESTURE JOINT + FEEDBACK", 8, 30, (60,200,220), 0.6, 2)
+    txt("GESTURE JOINT", 8, 30, (60,200,220), 0.6, 2)
 
     y = 55
     pc = (80,220,80) if pose_ok else (60,80,220)
     txt(f"POSE {'OK' if pose_ok else 'MISS'}  {det_rate:.0f}%  FPS {fps:.0f}", 8, y, pc)
     y += 20
 
-    # Feedback status
-    fb_c = (80,220,80) if feedback_on else (130,130,140)
-    fb_label = "FEEDBACK ON  [F]" if feedback_on else "FEEDBACK OFF [F]"
-    cv2.rectangle(p, (8, y), (pw-8, y+22), (30,50,30) if feedback_on else (35,35,45), -1)
-    txt(fb_label, 12, y+16, fb_c, 0.48)
-    y += 28
-
-    if fault != FAULT_NONE:
-        fault_c = (60, 60, 220)
+    if fault:
         cv2.rectangle(p, (8,y), (pw-8,y+22), (50,30,30), -1)
-        txt(f"FAULT: {fault.upper()}", 12, y+16, fault_c, 0.48, 2)
+        txt(f"FAULT: {fault.upper()}", 12, y+16, (60,60,220), 0.48, 2)
         y += 28
 
-    # Column headers
     cv2.line(p,(8,y),(pw-8,y),(60,60,80),1); y += 10
     txt("JOINT", 8, y, (130,130,140), 0.38)
-    txt("CMD", 110, y, (130,130,140), 0.38)
-    txt("CORR", 180, y, (130,130,140), 0.38)
-    txt("ERR", 255, y, (130,130,140), 0.38)
+    txt("VALUE", 140, y, (130,130,140), 0.38)
     y += 16
 
-    # Per-joint rows: commanded, corrected, error
-    joint_order = [2, 3, 4, 5, 6, 7, 8, 9]
-    cmd_vals  = angles_to_cmd_dict(commanded)
-    corr_vals = angles_to_cmd_dict(corrected)
-
-    for idx in joint_order:
-        cmd_v  = cmd_vals.get(idx, 0.0)
-        corr_v = corr_vals.get(idx, 0.0)
-        err_v  = errors.get(idx, 0.0)
-        name   = JOINT_NAMES.get(idx, f"J{idx}")
-
-        # Color by error magnitude
-        if abs(err_v) > 0.2:
-            row_c = (80, 120, 220)   # large error = orange-ish
-        elif abs(err_v) > 0.05:
-            row_c = (80, 200, 200)   # medium = yellow
-        else:
-            row_c = (200, 200, 200)  # small = white
-
+    cmd_vals = angles_to_cmd_dict(commanded)
+    for idx in [2, 3, 4, 5, 6, 7, 8, 9]:
+        val  = cmd_vals.get(idx, 0.0)
+        name = JOINT_NAMES.get(idx, f"J{idx}")
         txt(f"{name}", 8, y, (130,130,140), 0.38)
-        txt(f"{math.degrees(cmd_v):+5.0f}", 110, y, row_c, 0.42)
-        txt(f"{math.degrees(corr_v):+5.0f}", 180, y, (80,220,80), 0.42)
-        txt(f"{math.degrees(err_v):+5.1f}", 255, y, row_c, 0.38)
-
-        # Error bar
-        bar_w = 70
-        pct = min(1.0, abs(err_v) / 0.5)
-        bar_c = (60,80,220) if abs(err_v) > 0.2 else (60,180,180)
-        cv2.rectangle(p, (8, y+2), (8+int(bar_w*pct), y+5), bar_c, -1)
-
+        txt(f"{val:+.3f}r ({math.degrees(val):+.0f}d)", 100, y, (200,200,200), 0.40)
         y += 18
 
-    # Legend
-    cv2.line(p,(8,y),(pw-8,y),(60,60,80),1); y += 10
-    txt("CMD=commanded  CORR=corrected  ERR=error(deg)", 8, y, (100,100,110), 0.33)
-    y += 16
-    txt("Error color: white<5  yellow<12  orange>12 deg", 8, y, (100,100,110), 0.33)
-
-    txt("[Q] quit  [F] toggle feedback", 8, panel_h-12, (100,100,110), 0.36)
+    txt("[Q] quit", 8, panel_h-12, (100,100,110), 0.36)
     return p
 
 
 def main(args):
-    mapper = JointMapper.from_config(
+    URDF_PATH = os.path.abspath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), '..',
+        'booster_assets', 'robots', 'K1', 'K1_22dof.urdf'))
+    mapper = IKJointMapper.from_config(
         os.path.join(CFG_DIR, 'joint_limits.yaml'),
-        os.path.join(CFG_DIR, 'mapper_params.yaml'))
+        urdf_path=URDF_PATH)
     filt   = MultiJointFilter()
 
     # Feedback controller (dry-run = simulated robot state)
@@ -224,9 +186,6 @@ def main(args):
 
     fps_times = []; det_ok = 0; det_total = 0; ts = 0
     commanded  = JointAngles(valid=True)
-    corrected  = JointAngles(valid=True)
-    errors: dict = {i: 0.0 for i in range(2, 10)}
-    feedback_on = True
     speed = getattr(args, 'speed', 1.0)
 
     with mujoco.viewer.launch_passive(model, data) as viewer, \
@@ -248,30 +207,18 @@ def main(args):
                 ts += 33
                 commanded = filt.update(raw, timestamp=ts * 0.001)
 
-            # 2. Feedback loop
-            if feedback_on and commanded.valid:
-                q_target    = angles_to_cmd_dict(commanded)
-                q_corrected = fb.correct(q_target)
-                corrected   = cmd_dict_to_angles(q_corrected, commanded)
-                errors      = fb.get_error(q_target)
-            else:
-                corrected = commanded
-                errors    = {i: 0.0 for i in range(2, 10)}
-
-            # 3. Safety check + send (dry-run or real robot)
+            # 2. Safety check + send
             fault = fb.get_fault()
             if fault == FAULT_NONE:
-                ctrl.send(corrected)
+                ctrl.send(commanded)
             else:
-                # Safety: send HOME position
                 ctrl.send(JointAngles(valid=True))
 
-            # 4. MuJoCo visualization (show corrected angles)
-            display_angles = corrected if corrected.valid else commanded
-            angles_to_mujoco(model, data, display_angles)
+            # 3. MuJoCo visualization
+            angles_to_mujoco(model, data, commanded)
             viewer.sync()
 
-            # 5. Camera overlay
+            # 4. Camera overlay
             rgb = cv2.cvtColor(cv2.resize(bgr, (480,480)), cv2.COLOR_BGR2RGB)
             r2d = lm2d_det.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb))
             lm2d = {}
@@ -290,7 +237,7 @@ def main(args):
             fps = 1 / (sum(fps_times)/len(fps_times)) if fps_times else 0
 
             panel = draw_feedback_panel(
-                commanded, corrected, errors, fault, feedback_on,
+                commanded, fault,
                 fps, pose.valid,
                 det_ok / max(det_total, 1) * 100,
                 disp.shape[0])
@@ -299,10 +246,6 @@ def main(args):
             key = cv2.waitKey(1) & 0xFF
             if key in (ord('q'), 27):
                 break
-            elif key in (ord('f'), ord('F')):
-                feedback_on = not feedback_on
-                fb.clear_fault()
-                print(f"[demo] Feedback {'ON' if feedback_on else 'OFF'}")
 
             if not src.is_webcam:
                 rem = 1/src.fps - (time.monotonic()-t0)

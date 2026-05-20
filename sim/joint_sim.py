@@ -10,7 +10,8 @@ import cv2, numpy as np, mujoco, mujoco.viewer
 
 sys.path.insert(0, os.path.dirname(__file__) + '/..')
 from gesture_joint.pose_estimator import PoseEstimator
-from gesture_joint.joint_mapper import JointMapper, JointAngles
+from gesture_joint.joint_mapper import JointAngles
+from gesture_joint.ik_joint_mapper import IKJointMapper
 from gesture_joint.one_euro_filter import MultiJointFilter
 from sim.input_source import InputSource
 
@@ -25,7 +26,7 @@ LEGS_HOME = [-0.1745,0.0,0.0,0.3491,-0.1745,0.0,-0.1745,0.0,0.0,0.3491,-0.1745,0
 def angles_to_mujoco(model, data, angles: JointAngles):
     """Feed JointAngles trực tiếp vào MuJoCo — joint i → mj_idx i+1 (freejoint offset)."""
     mapping = {
-        0: angles.head_yaw,         1: angles.head_pitch,
+        0: 0.0,                     1: 0.0,
         2: angles.l_shoulder_pitch, 3: angles.l_shoulder_roll,
         4: angles.l_elbow_pitch,    5: angles.l_elbow_yaw,
         6: angles.r_shoulder_pitch, 7: angles.r_shoulder_roll,
@@ -40,9 +41,12 @@ def angles_to_mujoco(model, data, angles: JointAngles):
 
 
 def run(args: argparse.Namespace) -> None:
-    mapper = JointMapper.from_config(
+    URDF_PATH = os.path.abspath(os.path.join(
+        os.path.dirname(__file__), '..', '..',
+        'booster_assets', 'robots', 'K1', 'K1_22dof.urdf'))
+    mapper = IKJointMapper.from_config(
         os.path.join(CFG_DIR, 'joint_limits.yaml'),
-        os.path.join(CFG_DIR, 'mapper_params.yaml'))
+        urdf_path=URDF_PATH)
     filt   = MultiJointFilter()
     est    = PoseEstimator(input_width=480, input_height=480)
     model  = mujoco.MjModel.from_xml_path(XML_PATH)
@@ -96,8 +100,6 @@ def run_demo(args: argparse.Namespace) -> None:
                 r_shoulder_pitch=0.4*math.sin(t+math.pi),
                 r_shoulder_roll=1.57-0.6*abs(math.sin(t*0.7)),
                 r_elbow_pitch=0.8+0.6*abs(math.sin(t*1.2+math.pi)),
-                head_yaw=0.3*math.sin(t*0.5),
-                head_pitch=0.1*math.sin(t*0.3),
                 valid=True,
             )
             angles_to_mujoco(model, data, a)

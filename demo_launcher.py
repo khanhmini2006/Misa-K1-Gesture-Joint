@@ -20,7 +20,8 @@ from mediapipe.tasks.python import vision as mp_vision
 from mediapipe.tasks.python.vision import PoseLandmark as LM
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gesture_joint.joint_mapper import JointMapper, JointAngles
+from gesture_joint.joint_mapper import JointAngles
+from gesture_joint.ik_joint_mapper import IKJointMapper
 from gesture_joint.one_euro_filter import MultiJointFilter
 from sim.joint_sim import angles_to_mujoco, XML_PATH
 from sim.input_source import InputSource
@@ -364,18 +365,19 @@ def draw_panel(angles: JointAngles, fps: float, pose_ok: bool,
 
 
 def run_demo(source: str, speed: float) -> bool:
-    """Run demo with feedback loop. Returns True if user wants to reselect source."""
+    """Run demo. Returns True if user wants to reselect source."""
     from gesture_joint.arm_controller import JointController
     from gesture_joint.feedback_controller import FeedbackControllerDryRun, FAULT_NONE
-    from demo_joint import (angles_to_cmd_dict, cmd_dict_to_angles,
-                             draw_feedback_panel, draw_skeleton)
+    from demo_joint import (angles_to_cmd_dict, draw_feedback_panel, draw_skeleton)
 
-    mapper = JointMapper.from_config(
+    URDF_PATH = os.path.abspath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), '..',
+        'booster_assets', 'robots', 'K1', 'K1_22dof.urdf'))
+    mapper = IKJointMapper.from_config(
         os.path.join(CFG_DIR, 'joint_limits.yaml'),
-        os.path.join(CFG_DIR, 'mapper_params.yaml'))
+        urdf_path=URDF_PATH)
     filt   = MultiJointFilter()
 
-    # Feedback: dry-run (simulated tracking with noise)
     fb   = FeedbackControllerDryRun(noise_std=0.015)
     fb.start()
     ctrl = JointController(cfg_path=os.path.join(CFG_DIR, 'joint_limits.yaml'),
@@ -401,9 +403,6 @@ def run_demo(source: str, speed: float) -> bool:
 
     fps_times = []; det_ok = 0; det_total = 0; ts = 0
     commanded  = JointAngles(valid=True)
-    corrected  = JointAngles(valid=True)
-    errors: dict = {i: 0.0 for i in range(2, 10)}
-    feedback_on = True
     reselect = False
 
     with mujoco.viewer.launch_passive(model, data) as viewer, \
@@ -415,7 +414,6 @@ def run_demo(source: str, speed: float) -> bool:
             t0  = time.monotonic()
             bgr = frame_obj.bgr
 
-            # Pose estimation
             pose = est.process(bgr)
             det_total += 1
             if pose.valid:
@@ -424,20 +422,13 @@ def run_demo(source: str, speed: float) -> bool:
                 ts += 33
                 commanded = filt.update(raw, timestamp=ts * 0.001)
 
-            # Feedback loop: correct before sending
             fault = fb.get_fault()
-            if feedback_on and commanded.valid and fault == FAULT_NONE:
-                q_target    = angles_to_cmd_dict(commanded)
-                q_corrected = fb.correct(q_target)
-                corrected   = cmd_dict_to_angles(q_corrected, commanded)
-                errors      = fb.get_error(q_target)
-                ctrl.send(corrected)
+            if fault == FAULT_NONE:
+                ctrl.send(commanded)
             else:
-                corrected = commanded
-                errors    = {i: 0.0 for i in range(2, 10)}
+                ctrl.send(JointAngles(valid=True))
 
-            # MuJoCo shows corrected angles
-            angles_to_mujoco(model, data, corrected)
+            angles_to_mujoco(model, data, commanded)
             viewer.sync()
 
             rgb = cv2.cvtColor(cv2.resize(bgr, (480, 480)), cv2.COLOR_BGR2RGB)
@@ -460,7 +451,7 @@ def run_demo(source: str, speed: float) -> bool:
             fps = 1 / (sum(fps_times)/len(fps_times)) if fps_times else 0
 
             panel = draw_feedback_panel(
-                commanded, corrected, errors, fault, feedback_on,
+                commanded, fault,
                 fps, pose.valid,
                 det_ok / max(det_total, 1) * 100,
                 disp.shape[0])
@@ -469,9 +460,6 @@ def run_demo(source: str, speed: float) -> bool:
             key = cv2.waitKey(1) & 0xFF
             if key in (ord('q'), 27):
                 break
-            elif key in (ord('f'), ord('F')):
-                feedback_on = not feedback_on
-                fb.clear_fault()
             elif key in (ord('r'), ord('R')):
                 reselect = True
                 break
