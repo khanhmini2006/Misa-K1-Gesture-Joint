@@ -36,9 +36,12 @@ Frame conversion (same for both arms):
 IK target in chain (Trunk) frame = shoulder_offset + wrist_rel_robot
 """
 from __future__ import annotations
+import logging
 import math
 
 import numpy as np
+
+_logger = logging.getLogger(__name__)
 import yaml
 import ikpy.chain
 from mediapipe.tasks.python.vision import PoseLandmark as LM
@@ -61,18 +64,24 @@ class IKJointMapper:
         self._lim = limits['joints']
         self._elbow_yaw_gain = elbow_yaw_gain
 
-        self._chain_l = ikpy.chain.Chain.from_urdf_file(
-            urdf_path,
-            base_elements=["Trunk", "ALeft_Shoulder_Pitch", "Left_Arm_1"],
-            base_element_type="link",
-            active_links_mask=_ACTIVE,
-        )
-        self._chain_r = ikpy.chain.Chain.from_urdf_file(
-            urdf_path,
-            base_elements=["Trunk", "ARight_Shoulder_Pitch", "Right_Arm_1"],
-            base_element_type="link",
-            active_links_mask=_ACTIVE,
-        )
+        if human_arm_length <= 0:
+            raise ValueError(f"human_arm_length must be > 0, got {human_arm_length}")
+
+        try:
+            self._chain_l = ikpy.chain.Chain.from_urdf_file(
+                urdf_path,
+                base_elements=["Trunk", "ALeft_Shoulder_Pitch", "Left_Arm_1"],
+                base_element_type="link",
+                active_links_mask=_ACTIVE,
+            )
+            self._chain_r = ikpy.chain.Chain.from_urdf_file(
+                urdf_path,
+                base_elements=["Trunk", "ARight_Shoulder_Pitch", "Right_Arm_1"],
+                base_element_type="link",
+                active_links_mask=_ACTIVE,
+            )
+        except Exception as e:
+            raise RuntimeError(f"[IKJointMapper] Failed to load URDF '{urdf_path}': {e}") from e
 
         # Get shoulder positions in chain frame (constant, computed at T-pose)
         fk_zero_l = self._chain_l.forward_kinematics(
@@ -112,7 +121,8 @@ class IKJointMapper:
             r_sp, r_sr, r_ep, r_ey = self._solve_arm(
                 lm[int(LM.RIGHT_SHOULDER)], lm[int(LM.RIGHT_ELBOW)],
                 lm[int(LM.RIGHT_WRIST)], self._chain_r, self._shoulder_r, 'right')
-        except Exception:
+        except Exception as e:
+            _logger.warning("[IKJointMapper] compute() failed: %s", e)
             return JointAngles(valid=False)
 
         return JointAngles(
@@ -151,10 +161,20 @@ class IKJointMapper:
             initial_position=prev,
             orientation_mode=None,
         )
-        if side == 'left':
-            self._prev_l = ik_angles
+
+        MAX_JUMP = 1.0  # rad — nếu solution nhảy quá 1 rad thì không dùng warm-start
+        if np.max(np.abs(ik_angles - prev)) > MAX_JUMP:
+            # Diverged — reset warm-start
+            reset = np.zeros(len(ik_angles))
+            if side == 'left':
+                self._prev_l = reset
+            else:
+                self._prev_r = reset
         else:
-            self._prev_r = ik_angles
+            if side == 'left':
+                self._prev_l = ik_angles
+            else:
+                self._prev_r = ik_angles
 
         shoulder_pitch = float(ik_angles[_PITCH_IDX])
         shoulder_roll  = float(ik_angles[_ROLL_IDX])
