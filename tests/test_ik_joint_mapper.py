@@ -28,14 +28,16 @@ def test_invalid_pose_returns_invalid():
 
 
 def test_arms_hanging_home_position():
-    """Tay thả xuống tự nhiên → shoulder_roll gần HOME (±1.57)."""
+    """Tay thả xuống tự nhiên → shoulder_roll gần HOME (±1.57).
+    MP Y+ = UP: wrist dưới vai → Y âm.
+    """
     lm = {
         int(LM.LEFT_SHOULDER): np.array([0.0,  0.0, 0.0]),
-        int(LM.LEFT_ELBOW):    np.array([0.0,  0.2, 0.0]),
-        int(LM.LEFT_WRIST):    np.array([0.0,  0.4, 0.0]),
+        int(LM.LEFT_ELBOW):    np.array([0.0, -0.2, 0.0]),
+        int(LM.LEFT_WRIST):    np.array([0.0, -0.4, 0.0]),
         int(LM.RIGHT_SHOULDER):np.array([0.0,  0.0, 0.0]),
-        int(LM.RIGHT_ELBOW):   np.array([0.0,  0.2, 0.0]),
-        int(LM.RIGHT_WRIST):   np.array([0.0,  0.4, 0.0]),
+        int(LM.RIGHT_ELBOW):   np.array([0.0, -0.2, 0.0]),
+        int(LM.RIGHT_WRIST):   np.array([0.0, -0.4, 0.0]),
     }
     angles = _mapper().compute(_pose(lm))
     assert angles.valid
@@ -60,14 +62,16 @@ def test_arms_tpose_roll_near_zero():
 
 
 def test_arm_raised_overhead():
-    """Giơ tay thẳng lên đầu → shoulder_roll lớn (gần ±1.57)."""
+    """Giơ tay thẳng lên đầu → shoulder_roll lớn (gần ±1.57).
+    MP Y+ = UP: wrist trên vai → Y dương.
+    """
     lm = {
         int(LM.LEFT_SHOULDER): np.array([0.0,  0.0, 0.0]),
-        int(LM.LEFT_ELBOW):    np.array([0.0, -0.2, 0.0]),
-        int(LM.LEFT_WRIST):    np.array([0.0, -0.4, 0.0]),
+        int(LM.LEFT_ELBOW):    np.array([0.0,  0.2, 0.0]),
+        int(LM.LEFT_WRIST):    np.array([0.0,  0.4, 0.0]),
         int(LM.RIGHT_SHOULDER):np.array([0.0,  0.0, 0.0]),
-        int(LM.RIGHT_ELBOW):   np.array([0.0, -0.2, 0.0]),
-        int(LM.RIGHT_WRIST):   np.array([0.0, -0.4, 0.0]),
+        int(LM.RIGHT_ELBOW):   np.array([0.0,  0.2, 0.0]),
+        int(LM.RIGHT_WRIST):   np.array([0.0,  0.4, 0.0]),
     }
     angles = _mapper().compute(_pose(lm))
     assert angles.valid
