@@ -63,6 +63,10 @@ class IKJointMapper:
     _ARM_LEN_MAX   = 0.80   # m
     _ARM_LEN_INIT  = 0.55   # m
 
+    # Rest-pose estimation: EMA từ N frame đầu
+    _REST_ALPHA  = 0.1    # hội tụ nhanh hơn arm_len (~10 frames = 1s)
+    _REST_FRAMES = 30     # sau 30 frames coi rest đã hội tụ
+
     def __init__(self, limits: dict, urdf_path: str,
                  elbow_yaw_gain: float = 0.3):
         self._lim = limits['joints']
@@ -101,6 +105,12 @@ class IKJointMapper:
         self._arm_len_l: float = self._ARM_LEN_INIT
         self._arm_len_r: float = self._ARM_LEN_INIT
 
+        # Rest-pose state — EMA của wrist_rel_mp khi người đứng tự nhiên
+        self._rest_l: np.ndarray | None = None   # [x, y, z] trong MP frame
+        self._rest_r: np.ndarray | None = None
+        self._rest_frame_l: int = 0
+        self._rest_frame_r: int = 0
+
         # Warm-start: lưu solution trước để tránh IK nhảy lung tung
         self._prev_l = np.zeros(len(self._chain_l.links))
         self._prev_r = np.zeros(len(self._chain_r.links))
@@ -135,6 +145,32 @@ class IKJointMapper:
             valid=True,
         )
 
+    def _update_rest(self, wrist_rel_mp: np.ndarray, side: str) -> np.ndarray:
+        """EMA rest-pose estimation. Returns delta wrist_rel từ rest."""
+        if side == 'left':
+            if self._rest_l is None:
+                self._rest_l = wrist_rel_mp.copy()
+            elif self._rest_frame_l < self._REST_FRAMES:
+                self._rest_l = (self._REST_ALPHA * wrist_rel_mp +
+                                (1 - self._REST_ALPHA) * self._rest_l)
+            self._rest_frame_l += 1
+            return wrist_rel_mp - self._rest_l
+        else:
+            if self._rest_r is None:
+                self._rest_r = wrist_rel_mp.copy()
+            elif self._rest_frame_r < self._REST_FRAMES:
+                self._rest_r = (self._REST_ALPHA * wrist_rel_mp +
+                                (1 - self._REST_ALPHA) * self._rest_r)
+            self._rest_frame_r += 1
+            return wrist_rel_mp - self._rest_r
+
+    def reset_rest(self) -> None:
+        """Reset rest-pose (dùng khi người thay đổi tư thế ban đầu)."""
+        self._rest_l = None
+        self._rest_r = None
+        self._rest_frame_l = 0
+        self._rest_frame_r = 0
+
     def _solve_arm(self, shoulder: np.ndarray, elbow: np.ndarray,
                    wrist: np.ndarray, chain: ikpy.chain.Chain,
                    shoulder_offset: np.ndarray,
@@ -142,18 +178,25 @@ class IKJointMapper:
         scale = self._update_arm_length(shoulder, elbow, wrist, side)
         wrist_rel_mp = wrist - shoulder
 
-        # MP frame → URDF robot frame (same mapping for both arms):
-        #   urdf_X = mp_Z  (forward)
-        #   urdf_Y = mp_X  (arm lateral: left for left arm, right for right arm)
-        #   urdf_Z = mp_Y  (MP Y+ = UP = URDF Z+)
-        wrist_rel_robot = np.array([
-             wrist_rel_mp[2],   # mp_Z → urdf_X (forward)
-             wrist_rel_mp[0],   # mp_X → urdf_Y (arm lateral)
-             wrist_rel_mp[1],   # mp_Y → urdf_Z (up, no flip needed)
+        # Tính delta từ rest pose — loại bỏ offset tư thế đứng tự nhiên
+        delta_mp = self._update_rest(wrist_rel_mp, side)
+
+        # Delta MP frame → URDF robot frame:
+        #   urdf_X = mp_Z  (forward/depth)
+        #   urdf_Y = mp_X  (arm lateral)
+        #   urdf_Z = mp_Y  (up/down)
+        delta_robot = np.array([
+             delta_mp[2],   # mp_Z → urdf_X
+             delta_mp[0],   # mp_X → urdf_Y
+             delta_mp[1],   # mp_Y → urdf_Z
         ])
 
-        # IK target is in chain (Trunk) frame, not shoulder-relative
-        ik_target_pos = shoulder_offset + wrist_rel_robot * scale
+        # IK target = robot rest position + scaled delta
+        # Robot rest = shoulder_offset + wrist_at_robot_home (arms hanging down)
+        # wrist_at_robot_home trong chain frame = fk(home_angles)[:3,3]
+        # Simplified: dùng shoulder_offset + [0, 0, -robot_arm_length] (tay xuống)
+        robot_rest = shoulder_offset + np.array([0.0, 0.0, -self._robot_arm_length])
+        ik_target_pos = robot_rest + delta_robot * scale
 
         target_matrix = np.eye(4)
         target_matrix[:3, 3] = ik_target_pos

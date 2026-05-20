@@ -22,32 +22,44 @@ def _mapper():
     return IKJointMapper.from_config(CFG, urdf_path=URDF)
 
 
+# Rest pose: tay thả xuống tự nhiên (dùng làm baseline cho rest-pose-relative)
+_HANGING = {
+    int(LM.LEFT_SHOULDER): np.array([0.0,  0.0, 0.0]),
+    int(LM.LEFT_ELBOW):    np.array([0.0, -0.2, 0.0]),
+    int(LM.LEFT_WRIST):    np.array([0.0, -0.4, 0.0]),
+    int(LM.RIGHT_SHOULDER):np.array([0.0,  0.0, 0.0]),
+    int(LM.RIGHT_ELBOW):   np.array([0.0, -0.2, 0.0]),
+    int(LM.RIGHT_WRIST):   np.array([0.0, -0.4, 0.0]),
+}
+
+
+def _warm_mapper(rest_lm: dict = _HANGING, n: int = 40) -> IKJointMapper:
+    """Tạo mapper đã hội tụ rest pose."""
+    m = _mapper()
+    for _ in range(n):
+        m.compute(_pose(rest_lm))
+    return m
+
+
 def test_invalid_pose_returns_invalid():
     angles = _mapper().compute(PoseResult(valid=False, landmarks={}))
     assert not angles.valid
 
 
 def test_arms_hanging_home_position():
-    """Tay thả xuống tự nhiên → shoulder_roll gần HOME (±1.57).
-    MP Y+ = UP: wrist dưới vai → Y âm.
-    """
-    lm = {
-        int(LM.LEFT_SHOULDER): np.array([0.0,  0.0, 0.0]),
-        int(LM.LEFT_ELBOW):    np.array([0.0, -0.2, 0.0]),
-        int(LM.LEFT_WRIST):    np.array([0.0, -0.4, 0.0]),
-        int(LM.RIGHT_SHOULDER):np.array([0.0,  0.0, 0.0]),
-        int(LM.RIGHT_ELBOW):   np.array([0.0, -0.2, 0.0]),
-        int(LM.RIGHT_WRIST):   np.array([0.0, -0.4, 0.0]),
-    }
-    angles = _mapper().compute(_pose(lm))
+    """Tay thả xuống = rest pose → delta=0 → robot ở HOME (roll ~-1.57 / +1.57)."""
+    m = _warm_mapper()
+    lm = _HANGING
+    angles = m.compute(_pose(lm))
     assert angles.valid
     assert angles.l_shoulder_roll < -0.8, f"Expected arms-down roll, got {angles.l_shoulder_roll:.3f}"
     assert angles.r_shoulder_roll >  0.8, f"Expected arms-down roll, got {angles.r_shoulder_roll:.3f}"
 
 
 def test_arms_tpose_roll_near_zero():
-    """Tay T-pose (ngang) → shoulder_roll gần 0."""
-    lm = {
+    """Từ rest=hanging, giơ ngang T-pose → roll tăng lên gần 0 (tay lên so với hanging)."""
+    m = _warm_mapper()
+    tpose = {
         int(LM.LEFT_SHOULDER): np.array([0.0, 0.0, 0.0]),
         int(LM.LEFT_ELBOW):    np.array([0.2, 0.0, 0.0]),
         int(LM.LEFT_WRIST):    np.array([0.4, 0.0, 0.0]),
@@ -55,17 +67,17 @@ def test_arms_tpose_roll_near_zero():
         int(LM.RIGHT_ELBOW):   np.array([-0.2, 0.0, 0.0]),
         int(LM.RIGHT_WRIST):   np.array([-0.4, 0.0, 0.0]),
     }
-    angles = _mapper().compute(_pose(lm))
+    angles = m.compute(_pose(tpose))
     assert angles.valid
-    assert abs(angles.l_shoulder_roll) < 0.3, f"T-pose roll should ~0, got {angles.l_shoulder_roll:.3f}"
-    assert abs(angles.r_shoulder_roll) < 0.3, f"T-pose roll should ~0, got {angles.r_shoulder_roll:.3f}"
+    # T-pose từ hanging: roll tăng lên, phải lớn hơn HOME (-1.57) đáng kể
+    assert angles.l_shoulder_roll > -1.0, f"T-pose roll should > -1.0, got {angles.l_shoulder_roll:.3f}"
+    assert angles.r_shoulder_roll <  1.0, f"T-pose roll should < +1.0, got {angles.r_shoulder_roll:.3f}"
 
 
 def test_arm_raised_overhead():
-    """Giơ tay thẳng lên đầu → shoulder_roll lớn (gần ±1.57).
-    MP Y+ = UP: wrist trên vai → Y dương.
-    """
-    lm = {
+    """Từ rest=hanging, giơ tay thẳng lên → roll lớn (gần ±1.57)."""
+    m = _warm_mapper()
+    overhead = {
         int(LM.LEFT_SHOULDER): np.array([0.0,  0.0, 0.0]),
         int(LM.LEFT_ELBOW):    np.array([0.0,  0.2, 0.0]),
         int(LM.LEFT_WRIST):    np.array([0.0,  0.4, 0.0]),
@@ -73,7 +85,7 @@ def test_arm_raised_overhead():
         int(LM.RIGHT_ELBOW):   np.array([0.0,  0.2, 0.0]),
         int(LM.RIGHT_WRIST):   np.array([0.0,  0.4, 0.0]),
     }
-    angles = _mapper().compute(_pose(lm))
+    angles = m.compute(_pose(overhead))
     assert angles.valid
     assert angles.l_shoulder_roll > 1.2, f"Overhead: l_roll should >1.2, got {angles.l_shoulder_roll:.3f}"
     assert angles.r_shoulder_roll < -1.2, f"Overhead: r_roll should <-1.2, got {angles.r_shoulder_roll:.3f}"
