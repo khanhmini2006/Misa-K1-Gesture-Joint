@@ -58,7 +58,6 @@ class MultiJointFilter:
     _FIELDS = [
         'l_shoulder_pitch', 'l_shoulder_roll', 'l_elbow_pitch', 'l_elbow_yaw',
         'r_shoulder_pitch', 'r_shoulder_roll', 'r_elbow_pitch', 'r_elbow_yaw',
-        'head_pitch', 'head_yaw',
     ]
 
     def __init__(self, min_cutoff: float = 0.8, beta: float = 0.01,

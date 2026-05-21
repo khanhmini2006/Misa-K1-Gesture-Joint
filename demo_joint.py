@@ -1,21 +1,12 @@
-"""Gesture Imitation Joint Demo — Camera + MuJoCo + Feedback Loop.
+"""Gesture Imitation Joint Demo — Camera + MuJoCo.
 
 Two windows:
-  1. Camera feed + skeleton + feedback panel (OpenCV)
-  2. K1 MuJoCo robot moving via CORRECTED joint angles
+  1. Camera feed + skeleton + joint panel (OpenCV)
+  2. K1 MuJoCo robot moving via joint angles
 
-Feedback loop (closed-loop control):
-  Mapper -> Filter -> FeedbackController.correct() -> MuJoCo + JointController
-                              ^
-               LowState q_actual (simulated in dry-run)
+Pipeline: Mapper -> OneEuro Filter -> Safety check -> JointController
 
-Panel shows:
-  - Commanded angles (from gesture mapper)
-  - Corrected angles (after feedback correction)
-  - Position error per joint
-  - Safety status
-
-Controls: Q=quit, F=toggle feedback on/off
+Controls: Q=quit
 """
 from __future__ import annotations
 import math, os, sys, time
@@ -26,8 +17,7 @@ from mediapipe.tasks.python import vision as mp_vision
 from mediapipe.tasks.python.vision import PoseLandmark as LM
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gesture_joint.joint_mapper import JointAngles
-from gesture_joint.ik_joint_mapper import IKJointMapper
+from gesture_joint.joint_mapper import JointMapper, JointAngles
 from gesture_joint.one_euro_filter import MultiJointFilter
 from gesture_joint.arm_controller import JointController
 from gesture_joint.feedback_controller import (
@@ -51,8 +41,14 @@ SKEL = [
 
 # Joint index -> display name (short)
 JOINT_NAMES = {
-    2: "L.Pitch", 3: "L.Roll", 4: "L.Elb", 5: "L.EYaw",
-    6: "R.Pitch", 7: "R.Roll", 8: "R.Elb", 9: "R.EYaw",
+    2: "L Shoulder Pitch",
+    3: "L Shoulder Roll",
+    4: "L Elbow Pitch",
+    5: "L Elbow Yaw",
+    6: "R Shoulder Pitch",
+    7: "R Shoulder Roll",
+    8: "R Elbow Pitch",
+    9: "R Elbow Yaw",
 }
 
 
@@ -80,29 +76,15 @@ def angles_to_cmd_dict(angles: JointAngles) -> dict:
     }
 
 
-def cmd_dict_to_angles(d: dict, base: JointAngles) -> JointAngles:
-    """Apply corrected values from dict back into JointAngles."""
-    import dataclasses
-    return dataclasses.replace(base,
-        l_shoulder_pitch = d.get(2, base.l_shoulder_pitch),
-        l_shoulder_roll  = d.get(3, base.l_shoulder_roll),
-        l_elbow_pitch    = d.get(4, base.l_elbow_pitch),
-        l_elbow_yaw      = d.get(5, base.l_elbow_yaw),
-        r_shoulder_pitch = d.get(6, base.r_shoulder_pitch),
-        r_shoulder_roll  = d.get(7, base.r_shoulder_roll),
-        r_elbow_pitch    = d.get(8, base.r_elbow_pitch),
-        r_elbow_yaw      = d.get(9, base.r_elbow_yaw),
-    )
-
-
 def draw_feedback_panel(commanded: JointAngles,
+                        actual_q: dict,
                         fault: str,
                         fps: float, pose_ok: bool, det_rate: float,
                         panel_h: int) -> np.ndarray:
-    pw = 280
+    pw = 500
     p  = np.full((panel_h, pw, 3), (20, 20, 30), dtype=np.uint8)
 
-    def txt(s, x, y, c=(240,240,240), sc=0.45, th=1):
+    def txt(s, x, y, c=(240,240,240), sc=0.42, th=1):
         cv2.putText(p, s, (x,y), cv2.FONT_HERSHEY_SIMPLEX, sc, c, th, cv2.LINE_AA)
 
     cv2.rectangle(p, (0,0), (pw,44), (40,40,55), -1)
@@ -118,30 +100,47 @@ def draw_feedback_panel(commanded: JointAngles,
         txt(f"FAULT: {fault.upper()}", 12, y+16, (60,60,220), 0.48, 2)
         y += 28
 
+    # Column headers
     cv2.line(p,(8,y),(pw-8,y),(60,60,80),1); y += 10
-    txt("JOINT", 8, y, (130,130,140), 0.38)
-    txt("VALUE", 140, y, (130,130,140), 0.38)
+    txt("JOINT",          8, y, (130,130,140), 0.38)
+    txt("COMMANDED",    200, y, (60,200,220),  0.38)
+    txt("ACTUAL",       360, y, (80,220,80),   0.38)
     y += 16
 
     cmd_vals = angles_to_cmd_dict(commanded)
     for idx in [2, 3, 4, 5, 6, 7, 8, 9]:
-        val  = cmd_vals.get(idx, 0.0)
+        cmd  = cmd_vals.get(idx, 0.0)
+        act  = actual_q.get(idx, None)
         name = JOINT_NAMES.get(idx, f"J{idx}")
+
+        # Màu theo error nếu có actual
+        if act is not None:
+            err = abs(cmd - act)
+            row_c = (80,120,220) if err > 0.2 else (80,200,200) if err > 0.05 else (200,200,200)
+        else:
+            row_c = (200,200,200)
+
         txt(f"{name}", 8, y, (130,130,140), 0.38)
-        txt(f"{val:+.3f}r ({math.degrees(val):+.0f}d)", 100, y, (200,200,200), 0.40)
+        txt(f"{math.degrees(cmd):>+6.1f}d", 200, y, (60,200,220), 0.40)
+        if act is not None:
+            txt(f"{math.degrees(act):>+6.1f}d", 360, y, (80,220,80), 0.40)
+            # Error bar
+            bar = min(60, int(err / 0.5 * 60))
+            cv2.rectangle(p, (460, y-10), (460+bar, y-5), row_c, -1)
+        else:
+            txt("N/A", 360, y, (80,80,80), 0.38)
         y += 18
 
+    cv2.line(p,(8,y),(pw-8,y),(60,60,80),1); y += 8
+    txt("Error bar: white<3d  yellow<12d  orange>12d", 8, y, (80,80,90), 0.33)
     txt("[Q] quit", 8, panel_h-12, (100,100,110), 0.36)
     return p
 
 
 def main(args):
-    URDF_PATH = os.path.abspath(os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), '..',
-        'booster_assets', 'robots', 'K1', 'K1_22dof.urdf'))
-    mapper = IKJointMapper.from_config(
+    mapper = JointMapper.from_config(
         os.path.join(CFG_DIR, 'joint_limits.yaml'),
-        urdf_path=URDF_PATH)
+        os.path.join(CFG_DIR, 'mapper_params.yaml'))
     filt   = MultiJointFilter()
 
     # Feedback controller (dry-run = simulated robot state)
@@ -151,7 +150,7 @@ def main(args):
             cfg_path=os.path.join(CFG_DIR, 'joint_limits.yaml'),
             ip=args.robot)
     else:
-        fb = FeedbackControllerDryRun(noise_std=0.015)
+        fb = FeedbackControllerDryRun()
     fb.start()
 
     ctrl = JointController(
@@ -236,8 +235,16 @@ def main(args):
             if len(fps_times) > 20: fps_times.pop(0)
             fps = 1 / (sum(fps_times)/len(fps_times)) if fps_times else 0
 
+            # Lấy actual joint angles từ robot (hoặc dry-run simulation)
+            state = fb.get_state()
+            actual_q = {}
+            if state.valid:
+                sdk_indices = [2, 3, 4, 5, 6, 7, 8, 9]
+                for idx in sdk_indices:
+                    actual_q[idx] = float(state.q[idx])
+
             panel = draw_feedback_panel(
-                commanded, fault,
+                commanded, actual_q, fault,
                 fps, pose.valid,
                 det_ok / max(det_total, 1) * 100,
                 disp.shape[0])

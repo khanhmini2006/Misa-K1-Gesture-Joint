@@ -29,14 +29,13 @@ def test_invalid_pose_returns_invalid():
 
 def test_arms_hanging_home_position():
     """Tay thả xuống tự nhiên → shoulder_roll gần HOME (±1.57)."""
-    # MP world: Y+ = UP, cổ tay dưới vai → Y âm
     lm = {
         int(LM.LEFT_SHOULDER): np.array([0.0,  0.0, 0.0]),
-        int(LM.LEFT_ELBOW):    np.array([0.0, -0.2, 0.0]),
-        int(LM.LEFT_WRIST):    np.array([0.0, -0.4, 0.0]),
+        int(LM.LEFT_ELBOW):    np.array([0.0,  0.2, 0.0]),
+        int(LM.LEFT_WRIST):    np.array([0.0,  0.4, 0.0]),
         int(LM.RIGHT_SHOULDER):np.array([0.0,  0.0, 0.0]),
-        int(LM.RIGHT_ELBOW):   np.array([0.0, -0.2, 0.0]),
-        int(LM.RIGHT_WRIST):   np.array([0.0, -0.4, 0.0]),
+        int(LM.RIGHT_ELBOW):   np.array([0.0,  0.2, 0.0]),
+        int(LM.RIGHT_WRIST):   np.array([0.0,  0.4, 0.0]),
     }
     angles = _mapper().compute(_pose(lm))
     assert angles.valid
@@ -62,14 +61,13 @@ def test_arms_tpose_roll_near_zero():
 
 def test_arm_raised_overhead():
     """Giơ tay thẳng lên đầu → shoulder_roll lớn (gần ±1.57)."""
-    # MP: Y+ = UP, wrist trên vai → Y dương
     lm = {
         int(LM.LEFT_SHOULDER): np.array([0.0,  0.0, 0.0]),
-        int(LM.LEFT_ELBOW):    np.array([0.0,  0.2, 0.0]),
-        int(LM.LEFT_WRIST):    np.array([0.0,  0.4, 0.0]),
+        int(LM.LEFT_ELBOW):    np.array([0.0, -0.2, 0.0]),
+        int(LM.LEFT_WRIST):    np.array([0.0, -0.4, 0.0]),
         int(LM.RIGHT_SHOULDER):np.array([0.0,  0.0, 0.0]),
-        int(LM.RIGHT_ELBOW):   np.array([0.0,  0.2, 0.0]),
-        int(LM.RIGHT_WRIST):   np.array([0.0,  0.4, 0.0]),
+        int(LM.RIGHT_ELBOW):   np.array([0.0, -0.2, 0.0]),
+        int(LM.RIGHT_WRIST):   np.array([0.0, -0.4, 0.0]),
     }
     angles = _mapper().compute(_pose(lm))
     assert angles.valid
@@ -79,14 +77,13 @@ def test_arm_raised_overhead():
 
 def test_elbow_bent():
     """Gập khuỷu 90° → elbow_pitch > 0."""
-    # Tay trái: elbow ngang (X+), wrist gập xuống (Y- vì Y+ = UP)
     lm = {
         int(LM.LEFT_SHOULDER): np.array([0.0, 0.0, 0.0]),
         int(LM.LEFT_ELBOW):    np.array([0.2, 0.0, 0.0]),
-        int(LM.LEFT_WRIST):    np.array([0.2, -0.2, 0.0]),
+        int(LM.LEFT_WRIST):    np.array([0.2, 0.2, 0.0]),
         int(LM.RIGHT_SHOULDER):np.array([0.0, 0.0, 0.0]),
         int(LM.RIGHT_ELBOW):   np.array([-0.2, 0.0, 0.0]),
-        int(LM.RIGHT_WRIST):   np.array([-0.2, -0.2, 0.0]),
+        int(LM.RIGHT_WRIST):   np.array([-0.2, 0.2, 0.0]),
     }
     angles = _mapper().compute(_pose(lm))
     assert angles.valid
@@ -99,12 +96,12 @@ def test_output_within_safe_limits():
     with open(CFG) as f:
         cfg = yaml.safe_load(f)
     lm = {
-        int(LM.LEFT_SHOULDER): np.array([0.0,  0.3, 0.1]),
-        int(LM.LEFT_ELBOW):    np.array([0.1,  0.15, 0.05]),
-        int(LM.LEFT_WRIST):    np.array([0.2,  0.05, 0.0]),
-        int(LM.RIGHT_SHOULDER):np.array([0.0,  0.3, 0.1]),
-        int(LM.RIGHT_ELBOW):   np.array([-0.1, 0.15, 0.05]),
-        int(LM.RIGHT_WRIST):   np.array([-0.2, 0.05, 0.0]),
+        int(LM.LEFT_SHOULDER): np.array([0.0, -0.3, 0.1]),
+        int(LM.LEFT_ELBOW):    np.array([0.1, -0.15, 0.05]),
+        int(LM.LEFT_WRIST):    np.array([0.2, -0.05, 0.0]),
+        int(LM.RIGHT_SHOULDER):np.array([0.0, -0.3, 0.1]),
+        int(LM.RIGHT_ELBOW):   np.array([-0.1, -0.15, 0.05]),
+        int(LM.RIGHT_WRIST):   np.array([-0.2, -0.05, 0.0]),
     }
     angles = _mapper().compute(_pose(lm))
     assert angles.valid
@@ -122,11 +119,11 @@ def test_symmetry_mirrored_pose():
     """Tư thế đối xứng → l và r đối xứng gương."""
     lm = {
         int(LM.LEFT_SHOULDER): np.array([ 0.1, 0.0, 0.0]),
-        int(LM.LEFT_ELBOW):    np.array([ 0.2,  0.1, 0.0]),
-        int(LM.LEFT_WRIST):    np.array([ 0.3,  0.2, 0.0]),
+        int(LM.LEFT_ELBOW):    np.array([ 0.2, -0.1, 0.0]),
+        int(LM.LEFT_WRIST):    np.array([ 0.3, -0.2, 0.0]),
         int(LM.RIGHT_SHOULDER):np.array([-0.1, 0.0, 0.0]),
-        int(LM.RIGHT_ELBOW):   np.array([-0.2,  0.1, 0.0]),
-        int(LM.RIGHT_WRIST):   np.array([-0.3,  0.2, 0.0]),
+        int(LM.RIGHT_ELBOW):   np.array([-0.2, -0.1, 0.0]),
+        int(LM.RIGHT_WRIST):   np.array([-0.3, -0.2, 0.0]),
     }
     angles = _mapper().compute(_pose(lm))
     assert angles.valid

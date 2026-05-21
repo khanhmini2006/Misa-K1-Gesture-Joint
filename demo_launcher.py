@@ -20,8 +20,7 @@ from mediapipe.tasks.python import vision as mp_vision
 from mediapipe.tasks.python.vision import PoseLandmark as LM
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gesture_joint.joint_mapper import JointAngles
-from gesture_joint.ik_joint_mapper import IKJointMapper
+from gesture_joint.joint_mapper import JointMapper, JointAngles
 from gesture_joint.one_euro_filter import MultiJointFilter
 from sim.joint_sim import angles_to_mujoco, XML_PATH
 from sim.input_source import InputSource
@@ -85,7 +84,6 @@ class SourceSelector:
     C_GRAY    = (130, 130, 140)
     C_YELLOW  = (60, 200, 220)
     C_GREEN   = (80, 220, 100)
-    C_RED     = (80, 80, 220)
     C_BLUE    = (200, 140, 60)
 
     W, H = 720, 600
@@ -183,7 +181,7 @@ class SourceSelector:
         except Exception as e:
             print(f"[browse] Error: {e}")
 
-    def _on_mouse(self, event, x, y, flags, param) -> None:
+    def _on_mouse(self, event, x, y, flags, _) -> None:
         if event == cv2.EVENT_LBUTTONDOWN:
             # Click trên item list
             item_y_start = 100
@@ -317,68 +315,18 @@ def draw_skeleton(frame, lm2d):
         cv2.circle(frame, (int(nx*w), int(ny*h)), 4, c, -1)
 
 
-def draw_panel(angles: JointAngles, fps: float, pose_ok: bool,
-               det_rate: float, source_name: str, speed: float,
-               panel_h: int) -> np.ndarray:
-    pw = 300
-    p  = np.full((panel_h, pw, 3), (20, 20, 30), dtype=np.uint8)
-
-    def txt(s, x, y, c=(240,240,240), sc=0.5, th=1):
-        cv2.putText(p, s, (x,y), cv2.FONT_HERSHEY_SIMPLEX, sc, c, th, cv2.LINE_AA)
-
-    cv2.rectangle(p, (0,0), (pw,44), (40,40,55), -1)
-    txt("JOINT CONTROL", 8, 30, (60,200,220), 0.65, 2)
-    y = 55
-    pc = (80,220,80) if pose_ok else (60,80,220)
-    txt(f"{'OK' if pose_ok else 'MISS'}  {det_rate:.0f}%  FPS {fps:.0f}", 8, y, pc)
-    y += 18
-    # Source info
-    sname = os.path.basename(source_name) if source_name != "webcam" else "WEBCAM"
-    txt(f"{sname[:22]}  {speed:.1f}x", 8, y, (120,120,130), 0.38)
-    y += 20
-
-    cv2.line(p,(8,y),(pw-8,y),(60,60,80),1); y += 10
-    txt("LEFT ARM", 8, y, (120,120,130), 0.42); y += 16
-    for label, val in [
-        ("  Sh.Pitch", angles.l_shoulder_pitch),
-        ("  Sh.Roll ", angles.l_shoulder_roll),
-        ("  Elbow   ", angles.l_elbow_pitch),
-    ]:
-        txt(f"{label}: {val:+.3f}r ({math.degrees(val):+.0f}deg)", 8, y); y += 18
-
-    cv2.line(p,(8,y),(pw-8,y),(60,60,80),1); y += 10
-    txt("RIGHT ARM", 8, y, (120,120,130), 0.42); y += 16
-    for label, val in [
-        ("  Sh.Pitch", angles.r_shoulder_pitch),
-        ("  Sh.Roll ", angles.r_shoulder_roll),
-        ("  Elbow   ", angles.r_elbow_pitch),
-    ]:
-        txt(f"{label}: {val:+.3f}r ({math.degrees(val):+.0f}deg)", 8, y); y += 18
-
-    cv2.line(p,(8,y),(pw-8,y),(60,60,80),1); y += 10
-    txt("HEAD", 8, y, (120,120,130), 0.42); y += 16
-    txt(f"  Yaw:   {angles.head_yaw:+.3f}r", 8, y); y += 18
-    txt(f"  Pitch: {angles.head_pitch:+.3f}r", 8, y)
-
-    txt("[Q] quit  [R] reselect", 8, panel_h-12, (100,100,110), 0.38)
-    return p
-
-
 def run_demo(source: str, speed: float) -> bool:
     """Run demo. Returns True if user wants to reselect source."""
     from gesture_joint.arm_controller import JointController
     from gesture_joint.feedback_controller import FeedbackControllerDryRun, FAULT_NONE
     from demo_joint import (angles_to_cmd_dict, draw_feedback_panel, draw_skeleton)
 
-    URDF_PATH = os.path.abspath(os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), '..',
-        'booster_assets', 'robots', 'K1', 'K1_22dof.urdf'))
-    mapper = IKJointMapper.from_config(
+    mapper = JointMapper.from_config(
         os.path.join(CFG_DIR, 'joint_limits.yaml'),
-        urdf_path=URDF_PATH)
+        os.path.join(CFG_DIR, 'mapper_params.yaml'))
     filt   = MultiJointFilter()
 
-    fb   = FeedbackControllerDryRun(noise_std=0.015)
+    fb   = FeedbackControllerDryRun()
     fb.start()
     ctrl = JointController(cfg_path=os.path.join(CFG_DIR, 'joint_limits.yaml'),
                            dry_run=True, feedback=fb)
@@ -450,8 +398,14 @@ def run_demo(source: str, speed: float) -> bool:
                 fps_times.pop(0)
             fps = 1 / (sum(fps_times)/len(fps_times)) if fps_times else 0
 
+            state = fb.get_state()
+            actual_q = {}
+            if state.valid:
+                for idx in [2, 3, 4, 5, 6, 7, 8, 9]:
+                    actual_q[idx] = float(state.q[idx])
+
             panel = draw_feedback_panel(
-                commanded, fault,
+                commanded, actual_q, fault,
                 fps, pose.valid,
                 det_ok / max(det_total, 1) * 100,
                 disp.shape[0])

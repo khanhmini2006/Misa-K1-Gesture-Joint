@@ -21,7 +21,7 @@ the forearm (like pronation/supination). Therefore IK cannot solve elbow_pitch,
 and we compute it geometrically as acos(dot(upper_arm_n, forearm_n)).
 
 MediaPipe world frame:
-  X+: person LEFT, Y+: UP, Z+: toward camera
+  X+: person LEFT, Y+: DOWN, Z+: toward camera
 
 URDF robot frame (relative to shoulder):
   X+: forward (camera direction)
@@ -142,11 +142,11 @@ class IKJointMapper:
         # MP frame → URDF robot frame (same mapping for both arms):
         #   urdf_X = mp_Z  (forward)
         #   urdf_Y = mp_X  (arm lateral: left for left arm, right for right arm)
-        #   urdf_Z = mp_Y  (up = up — MediaPipe world Y+ = UP)
+        #   urdf_Z = -mp_Y (up = -down)
         wrist_rel_robot = np.array([
              wrist_rel_mp[2],   # mp_Z → urdf_X (forward)
              wrist_rel_mp[0],   # mp_X → urdf_Y (arm lateral)
-             wrist_rel_mp[1],   # mp_Y → urdf_Z (up = up, no flip)
+            -wrist_rel_mp[1],   # mp_Y → urdf_-Z (flip down→up)
         ])
 
         # IK target is in chain (Trunk) frame, not shoulder-relative

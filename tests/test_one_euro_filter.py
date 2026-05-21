@@ -33,7 +33,7 @@ def test_multi_joint_filter_updates_all_joints():
     angles = JointAngles(l_shoulder_pitch=0.5, l_shoulder_roll=-1.0,
                          l_elbow_pitch=1.2, r_shoulder_pitch=-0.3,
                          r_shoulder_roll=0.8, r_elbow_pitch=0.9,
-                         head_pitch=0.1, head_yaw=-0.2, valid=True)
+                         valid=True)
     result = mf.update(angles, timestamp=0.02)
     assert result.valid
     assert abs(result.l_shoulder_pitch) > 0
@@ -47,7 +47,7 @@ def test_multi_joint_filter_returns_current_on_invalid():
     valid_a = JointAngles(l_shoulder_pitch=0.5, l_shoulder_roll=-1.0,
                           l_elbow_pitch=1.2, r_shoulder_pitch=-0.3,
                           r_shoulder_roll=0.8, r_elbow_pitch=0.9,
-                          head_pitch=0.1, head_yaw=-0.2, valid=True)
+                          valid=True)
     mf.update(valid_a, timestamp=0.02)
     # Then invalid
     invalid = JointAngles(valid=False)

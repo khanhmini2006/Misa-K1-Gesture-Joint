@@ -8,9 +8,9 @@ from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision as mp_vision
 
 # Full model gives ~20% better landmark accuracy vs Lite (especially Z depth)
-# Lite: 5.6MB, ~20-40ms on aarch64 | Full: 9.0MB, ~50-80ms on aarch64
+# Lite: 5.6MB, ~20-40ms on aarch64 | Full: 9.0MB, ~50-80ms | Heavy: 30MB, ~100-150ms
 _DEFAULT_MODEL = os.path.join(
-    os.path.dirname(__file__), "configs", "pose_landmarker_full.task"
+    os.path.dirname(__file__), "configs", "pose_landmarker_heavy.task"
 )
 _LITE_MODEL = os.path.join(
     os.path.dirname(__file__), "configs", "pose_landmarker_lite.task"
@@ -77,7 +77,7 @@ class AsyncPoseEstimator:
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
         self._landmarker.detect_async(mp_image, timestamp_ms)
 
-    def _on_mp_result(self, result, output_image, timestamp_ms: int) -> None:
+    def _on_mp_result(self, result, _output_image, timestamp_ms: int) -> None:
         if not result.pose_world_landmarks:
             self._cb(PoseResult(valid=False, landmarks={}), timestamp_ms)
             return

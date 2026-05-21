@@ -10,8 +10,7 @@ import cv2, numpy as np, mujoco, mujoco.viewer
 
 sys.path.insert(0, os.path.dirname(__file__) + '/..')
 from gesture_joint.pose_estimator import PoseEstimator
-from gesture_joint.joint_mapper import JointAngles
-from gesture_joint.ik_joint_mapper import IKJointMapper
+from gesture_joint.joint_mapper import JointMapper, JointAngles
 from gesture_joint.one_euro_filter import MultiJointFilter
 from sim.input_source import InputSource
 
@@ -41,12 +40,9 @@ def angles_to_mujoco(model, data, angles: JointAngles):
 
 
 def run(args: argparse.Namespace) -> None:
-    URDF_PATH = os.path.abspath(os.path.join(
-        os.path.dirname(__file__), '..', '..',
-        'booster_assets', 'robots', 'K1', 'K1_22dof.urdf'))
-    mapper = IKJointMapper.from_config(
+    mapper = JointMapper.from_config(
         os.path.join(CFG_DIR, 'joint_limits.yaml'),
-        urdf_path=URDF_PATH)
+        os.path.join(CFG_DIR, 'mapper_params.yaml'))
     filt   = MultiJointFilter()
     est    = PoseEstimator(input_width=480, input_height=480)
     model  = mujoco.MjModel.from_xml_path(XML_PATH)
