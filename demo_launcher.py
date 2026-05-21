@@ -17,7 +17,6 @@ import cv2, numpy as np, mujoco, mujoco.viewer
 import mediapipe as mp
 from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision as mp_vision
-from mediapipe.tasks.python.vision import PoseLandmark as LM
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gesture_joint.joint_mapper import JointMapper, JointAngles
@@ -289,31 +288,6 @@ class SourceSelector:
 
 
 # -- Demo runner (from demo_joint.py logic) -----------------------------------
-
-SKEL = [
-    (LM.LEFT_SHOULDER, LM.RIGHT_SHOULDER),
-    (LM.LEFT_SHOULDER, LM.LEFT_ELBOW),
-    (LM.LEFT_ELBOW,    LM.LEFT_WRIST),
-    (LM.RIGHT_SHOULDER,LM.RIGHT_ELBOW),
-    (LM.RIGHT_ELBOW,   LM.RIGHT_WRIST),
-    (LM.NOSE,          LM.LEFT_EAR),
-    (LM.NOSE,          LM.RIGHT_EAR),
-]
-
-
-def draw_skeleton(frame, lm2d):
-    h, w = frame.shape[:2]
-    for a, b in SKEL:
-        ai, bi = int(a), int(b)
-        if ai in lm2d and bi in lm2d:
-            cv2.line(frame,
-                     (int(lm2d[ai][0]*w), int(lm2d[ai][1]*h)),
-                     (int(lm2d[bi][0]*w), int(lm2d[bi][1]*h)),
-                     (80, 220, 80), 2)
-    for i, (nx, ny) in lm2d.items():
-        c = (60,200,220) if i in (int(LM.LEFT_WRIST), int(LM.RIGHT_WRIST)) else (80,220,80)
-        cv2.circle(frame, (int(nx*w), int(ny*h)), 4, c, -1)
-
 
 def run_demo(source: str, speed: float) -> bool:
     """Run demo. Returns True if user wants to reselect source."""
