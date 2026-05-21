@@ -78,4 +78,4 @@ joints:
 
 control:
   hz: 10
-  duration_ms: 80
+  duration_ms: 100

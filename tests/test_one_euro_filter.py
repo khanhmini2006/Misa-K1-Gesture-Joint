@@ -40,16 +40,39 @@ def test_multi_joint_filter_updates_all_joints():
     assert result.l_elbow_pitch > 0
 
 
-def test_multi_joint_filter_returns_current_on_invalid():
-    """Invalid pose → giữ nguyên giá trị hiện tại (không cập nhật)."""
-    mf = MultiJointFilter()
-    # First feed valid
+def test_multi_joint_filter_returns_current_on_invalid_within_timeout():
+    """Invalid pose trong timeout → giữ last pose."""
+    mf = MultiJointFilter(home_timeout_s=2.0)
     valid_a = JointAngles(l_shoulder_pitch=0.5, l_shoulder_roll=-1.0,
                           l_elbow_pitch=1.2, r_shoulder_pitch=-0.3,
                           r_shoulder_roll=0.8, r_elbow_pitch=0.9,
                           valid=True)
-    mf.update(valid_a, timestamp=0.02)
-    # Then invalid
-    invalid = JointAngles(valid=False)
-    result = mf.update(invalid, timestamp=0.04)
-    assert result.valid  # returns valid with current values
+    mf.update(valid_a, timestamp=1.0)
+    # Invalid sau 0.5s (< 2.0s timeout) → giữ last
+    result = mf.update(JointAngles(valid=False), timestamp=1.5)
+    assert result.valid
+    assert abs(result.l_shoulder_pitch - 0.5) < 0.1  # gần last pose
+
+
+def test_multi_joint_filter_returns_home_after_timeout():
+    """Invalid pose vượt timeout → về HOME."""
+    mf = MultiJointFilter(home_timeout_s=2.0)
+    valid_a = JointAngles(l_shoulder_pitch=0.5, l_shoulder_roll=0.5,
+                          r_shoulder_roll=0.5, valid=True)
+    mf.update(valid_a, timestamp=1.0)
+    # Invalid sau 3.0s (> 2.0s timeout) → HOME
+    result = mf.update(JointAngles(valid=False), timestamp=4.0)
+    assert result.valid
+    assert abs(result.l_shoulder_roll - (-1.570)) < 0.01   # HOME l_roll
+    assert abs(result.r_shoulder_roll - (+1.570)) < 0.01   # HOME r_roll
+    assert abs(result.l_shoulder_pitch) < 0.01              # HOME pitch = 0
+
+
+def test_multi_joint_filter_returns_home_if_never_valid():
+    """Chưa từng có pose valid → về HOME ngay."""
+    mf = MultiJointFilter()
+    result = mf.update(JointAngles(valid=False), timestamp=0.5)
+    assert result.valid
+    assert abs(result.l_shoulder_roll - (-1.570)) < 0.01
+    assert abs(result.r_shoulder_roll - (+1.570)) < 0.01
+

@@ -52,8 +52,25 @@ class OneEuroFilter:
         return 1.0 / (1.0 + tau / dt)
 
 
+# HOME angles — tay thả xuống tự nhiên (IDLE khi khởi động service)
+_HOME = {
+    'l_shoulder_pitch': 0.0,
+    'l_shoulder_roll':  -1.570,
+    'l_elbow_pitch':    0.0,
+    'l_elbow_yaw':      0.0,
+    'r_shoulder_pitch': 0.0,
+    'r_shoulder_roll':  +1.570,
+    'r_elbow_pitch':    0.0,
+    'r_elbow_yaw':      0.0,
+}
+
+
 class MultiJointFilter:
-    """OneEuro filter cho tất cả 8 active joints trong JointAngles."""
+    """OneEuro filter cho tất cả 8 active joints trong JointAngles.
+
+    Timeout: nếu pose invalid quá `home_timeout_s` giây liên tiếp,
+    trả về HOME (IDLE) thay vì giữ last pose.
+    """
 
     _FIELDS = [
         'l_shoulder_pitch', 'l_shoulder_roll', 'l_elbow_pitch', 'l_elbow_yaw',
@@ -61,31 +78,46 @@ class MultiJointFilter:
     ]
 
     def __init__(self, min_cutoff: float = 0.8, beta: float = 0.01,
-                 d_cutoff: float = 1.0):
+                 d_cutoff: float = 1.0, home_timeout_s: float = 2.0):
         self._filters = {
             f: OneEuroFilter(min_cutoff, beta, d_cutoff)
             for f in self._FIELDS
         }
-        self._last: dict = {f: 0.0 for f in self._FIELDS}
-        # Set HOME defaults
-        self._last['l_shoulder_roll'] = -1.570
-        self._last['r_shoulder_roll'] = +1.570
+        self._last: dict = dict(_HOME)
+        self._home_timeout_s  = home_timeout_s
+        self._last_valid_time: float | None = None  # timestamp của pose valid cuối
 
     def update(self, angles, timestamp: float):
-        """Smooth JointAngles. Always returns valid JointAngles."""
-        if not angles.valid:
-            return type(angles)(**{f: self._last[f] for f in self._FIELDS}, valid=True)
+        """Smooth JointAngles. Returns valid JointAngles always.
 
-        result = {}
-        for f in self._FIELDS:
-            v = self._filters[f].update(getattr(angles, f), timestamp)
-            result[f] = v
-            self._last[f] = v
-        return type(angles)(**result, valid=True)
+        - Pose valid   → filter + cập nhật last
+        - Pose invalid < timeout → giữ last pose
+        - Pose invalid ≥ timeout → về HOME (IDLE)
+        """
+        if angles.valid:
+            self._last_valid_time = timestamp
+            result = {}
+            for f in self._FIELDS:
+                v = self._filters[f].update(getattr(angles, f), timestamp)
+                result[f] = v
+                self._last[f] = v
+            return type(angles)(**result, valid=True)
+
+        # Pose invalid — kiểm tra timeout
+        if self._last_valid_time is None:
+            # Chưa từng có pose valid → HOME ngay
+            return type(angles)(**_HOME, valid=True)
+
+        elapsed = timestamp - self._last_valid_time
+        if elapsed >= self._home_timeout_s:
+            # Mất track quá lâu → về HOME
+            return type(angles)(**_HOME, valid=True)
+
+        # Chưa timeout → giữ last pose
+        return type(angles)(**{f: self._last[f] for f in self._FIELDS}, valid=True)
 
     def reset(self) -> None:
         for f in self._filters.values():
             f.reset()
-        self._last = {f: 0.0 for f in self._FIELDS}
-        self._last['l_shoulder_roll'] = -1.570
-        self._last['r_shoulder_roll'] = +1.570
+        self._last = dict(_HOME)
+        self._last_valid_time = None
