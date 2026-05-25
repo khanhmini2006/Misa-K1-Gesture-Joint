@@ -298,7 +298,9 @@ def run_demo(source: str, speed: float) -> bool:
     mapper = JointMapper.from_config(
         os.path.join(CFG_DIR, 'joint_limits.yaml'),
         os.path.join(CFG_DIR, 'mapper_params.yaml'))
-    filt   = MultiJointFilter()
+    filt   = MultiJointFilter.from_config(
+        os.path.join(CFG_DIR, 'joint_limits.yaml'),
+        os.path.join(CFG_DIR, 'mapper_params.yaml'))
 
     fb   = FeedbackControllerDryRun()
     fb.start()

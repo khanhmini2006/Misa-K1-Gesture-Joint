@@ -43,7 +43,9 @@ def run(args: argparse.Namespace) -> None:
     mapper = JointMapper.from_config(
         os.path.join(CFG_DIR, 'joint_limits.yaml'),
         os.path.join(CFG_DIR, 'mapper_params.yaml'))
-    filt   = MultiJointFilter()
+    filt   = MultiJointFilter.from_config(
+        os.path.join(CFG_DIR, 'joint_limits.yaml'),
+        os.path.join(CFG_DIR, 'mapper_params.yaml'))
     est    = PoseEstimator(input_width=480, input_height=480)
     model  = mujoco.MjModel.from_xml_path(XML_PATH)
     data   = mujoco.MjData(model)

@@ -1,20 +1,12 @@
-body_proportion:
-  robot_upper_arm: 0.069
-  robot_forearm:   0.044
-
 one_euro:
   min_cutoff: 0.8
-  beta:        0.01
+  # beta increased 0.01→0.05: reduces lag on fast arm motion (vẫy tay nhanh)
+  beta:        0.05
   d_cutoff:    1.0
 
-head:
-  yaw_scale:   0.5
-  pitch_scale: 0.6
-  yaw_max:     0.785
-  pitch_max:   0.400
-
 elbow_yaw:
-  # Scale factor for elbow yaw estimate.
-  # Raw monocular value is noisy — scale down to reduce jitter.
-  # 0.3 = 30% of computed value, keeps relative motion visible without over-rotating.
-  gain: 0.3
+  # gain = base_gain × wrist_visibility × elbow_visibility
+  # When visibility=1.0: gain = base_gain (0.5)
+  # When visibility=0.5: gain = base_gain × 0.5 × 0.5 = 0.125
+  base_gain: 0.5
+  min_gain:  0.05

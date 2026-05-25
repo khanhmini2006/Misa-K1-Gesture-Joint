@@ -76,11 +76,105 @@ def test_shoulder_pitch_arm_forward():
     assert angles.valid
     assert angles.l_shoulder_pitch > 0.2, \
         f"Arm forward (Z+) should give pitch > 0.2, got {angles.l_shoulder_pitch:.3f}"
-    angles = _mapper().compute(pose)
-    assert angles.valid
-    assert angles.l_shoulder_pitch > 0.2, \
-        f"Arm forward should give pitch > 0.2, got {angles.l_shoulder_pitch:.3f}"
 
 def test_invalid_pose_returns_invalid():
     angles = _mapper().compute(PoseResult(valid=False, landmarks={}))
     assert not angles.valid
+
+def test_pose_result_has_visibility():
+    """PoseResult phải có visibility dict khi valid."""
+    pr = PoseResult(valid=True, landmarks={}, visibility={0: 0.9, 1: 0.7})
+    assert pr.visibility[0] == 0.9
+    assert pr.visibility[1] == 0.7
+
+def test_pose_result_visibility_defaults_empty():
+    """PoseResult invalid → visibility rỗng."""
+    pr = PoseResult(valid=False, landmarks={})
+    assert pr.visibility == {}
+
+
+def test_elbow_yaw_gain_scales_with_visibility():
+    """Visibility cao → gain lớn → elbow_yaw lớn hơn."""
+    from gesture_joint.pose_estimator import PoseResult
+    from mediapipe.tasks.python.vision import PoseLandmark as LM
+
+    shoulder = np.array([0.0, 0.0, 0.0])
+    elbow    = np.array([0.2, 0.0, 0.0])
+    wrist    = np.array([0.2, 0.2, 0.0])
+
+    lm = {
+        int(LM.LEFT_SHOULDER): shoulder,
+        int(LM.LEFT_ELBOW):    elbow,
+        int(LM.LEFT_WRIST):    wrist,
+        int(LM.RIGHT_SHOULDER):shoulder,
+        int(LM.RIGHT_ELBOW):   elbow,
+        int(LM.RIGHT_WRIST):   wrist,
+    }
+
+    pose_high = PoseResult(valid=True, landmarks=lm,
+                           visibility={i: 1.0 for i in lm})
+    pose_low  = PoseResult(valid=True, landmarks=lm,
+                           visibility={i: 0.4 for i in lm})
+
+    mapper = _mapper()
+    a_high = mapper.compute(pose_high)
+    a_low  = mapper.compute(pose_low)
+
+    assert abs(a_high.l_elbow_yaw) > abs(a_low.l_elbow_yaw), \
+        f"High vis {a_high.l_elbow_yaw:.3f} should > low vis {a_low.l_elbow_yaw:.3f}"
+
+
+def test_elbow_yaw_gain_has_floor():
+    """Gain không về 0 hoàn toàn dù visibility = 0."""
+    from gesture_joint.pose_estimator import PoseResult
+    from mediapipe.tasks.python.vision import PoseLandmark as LM
+
+    shoulder = np.array([0.0, 0.0, 0.0])
+    elbow    = np.array([0.2, 0.0, 0.0])
+    wrist    = np.array([0.2, 0.3, 0.0])
+
+    lm = {
+        int(LM.LEFT_SHOULDER): shoulder,
+        int(LM.LEFT_ELBOW):    elbow,
+        int(LM.LEFT_WRIST):    wrist,
+        int(LM.RIGHT_SHOULDER):shoulder,
+        int(LM.RIGHT_ELBOW):   elbow,
+        int(LM.RIGHT_WRIST):   wrist,
+    }
+    pose = PoseResult(valid=True, landmarks=lm,
+                      visibility={i: 0.0 for i in lm})
+    a = _mapper().compute(pose)
+    assert a.valid
+    # min_gain=0.05 floor ensures elbow_yaw is not zero even at visibility=0
+    assert abs(a.l_elbow_yaw) > 0, \
+        f"Floor gain should produce non-zero elbow_yaw, got {a.l_elbow_yaw:.4f}"
+
+
+def test_mapper_works_without_visibility():
+    """JointMapper hoạt động khi PoseResult.visibility rỗng (backward compat).
+
+    visibility={} → vis.get(idx, 1.0) returns 1.0 for all joints
+    → adaptive_gain = base_gain (full gain, no reduction)
+    """
+    from gesture_joint.pose_estimator import PoseResult
+    from mediapipe.tasks.python.vision import PoseLandmark as LM
+
+    lm = {
+        int(LM.LEFT_SHOULDER):  np.array([0.0, 0.0, 0.0]),
+        int(LM.LEFT_ELBOW):     np.array([0.2, 0.0, 0.0]),
+        int(LM.LEFT_WRIST):     np.array([0.4, 0.0, 0.0]),
+        int(LM.RIGHT_SHOULDER): np.array([0.0, 0.0, 0.0]),
+        int(LM.RIGHT_ELBOW):    np.array([-0.2, 0.0, 0.0]),
+        int(LM.RIGHT_WRIST):    np.array([-0.4, 0.0, 0.0]),
+    }
+    # No visibility kwarg → defaults to {}
+    pose = PoseResult(valid=True, landmarks=lm)
+    a = _mapper().compute(pose)
+    assert a.valid
+
+    # Same result as explicit visibility=1.0 for all
+    pose_full_vis = PoseResult(valid=True, landmarks=lm,
+                               visibility={i: 1.0 for i in lm})
+    a_full = _mapper().compute(pose_full_vis)
+    assert abs(a.l_elbow_yaw - a_full.l_elbow_yaw) < 1e-9
+    assert abs(a.l_shoulder_roll - a_full.l_shoulder_roll) < 1e-9

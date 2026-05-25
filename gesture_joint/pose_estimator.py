@@ -2,7 +2,7 @@
 from __future__ import annotations
 import os, time
 import cv2, numpy as np, mediapipe as mp
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision as mp_vision
@@ -30,6 +30,7 @@ MIN_VISIBILITY = 0.35  # Full model has better confidence — can use lower thre
 class PoseResult:
     valid: bool
     landmarks: dict[int, np.ndarray]  # landmark_id → [x, y, z] world coords
+    visibility: dict[int, float] = field(default_factory=dict)  # landmark_id → visibility [0,1]
 
 
 class AsyncPoseEstimator:
@@ -79,16 +80,17 @@ class AsyncPoseEstimator:
 
     def _on_mp_result(self, result, _output_image, timestamp_ms: int) -> None:
         if not result.pose_world_landmarks:
-            self._cb(PoseResult(valid=False, landmarks={}), timestamp_ms)
+            self._cb(PoseResult(valid=False, landmarks={}, visibility={}), timestamp_ms)
             return
         wl = result.pose_world_landmarks[0]
         for idx in REQUIRED_IDX:
             if wl[idx].visibility < MIN_VISIBILITY:
-                self._cb(PoseResult(valid=False, landmarks={}), timestamp_ms)
+                self._cb(PoseResult(valid=False, landmarks={}, visibility={}), timestamp_ms)
                 return
-        landmarks = {idx: np.array([wl[idx].x, wl[idx].y, wl[idx].z])
-                     for idx in REQUIRED_IDX}
-        self._cb(PoseResult(valid=True, landmarks=landmarks), timestamp_ms)
+        landmarks    = {idx: np.array([wl[idx].x, wl[idx].y, wl[idx].z])
+                        for idx in REQUIRED_IDX}
+        visibilities = {idx: float(wl[idx].visibility) for idx in REQUIRED_IDX}
+        self._cb(PoseResult(valid=True, landmarks=landmarks, visibility=visibilities), timestamp_ms)
 
     def close(self) -> None:
         self._landmarker.close()

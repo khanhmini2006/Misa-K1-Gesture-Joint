@@ -47,7 +47,9 @@ class JointMapper:
 
     def __init__(self, limits: dict, params: dict):
         self._lim = limits['joints']
-        self._elbow_yaw_gain = params.get('elbow_yaw', {}).get('gain', 0.3)
+        ey_cfg = params.get('elbow_yaw', {})
+        self._elbow_yaw_base_gain = ey_cfg.get('base_gain', ey_cfg.get('gain', 0.3))
+        self._elbow_yaw_min_gain  = ey_cfg.get('min_gain', 0.05)
 
     @classmethod
     def from_config(cls, limits_path: str, params_path: str) -> 'JointMapper':
@@ -61,13 +63,18 @@ class JointMapper:
         if not pose.valid:
             return JointAngles(valid=False)
         lm = pose.landmarks
+        vis = pose.visibility
         try:
             l_sp, l_sr, l_ep, l_ey = self._arm_angles(
                 lm[int(LM.LEFT_SHOULDER)], lm[int(LM.LEFT_ELBOW)],
-                lm[int(LM.LEFT_WRIST)], side='left')
+                lm[int(LM.LEFT_WRIST)], side='left',
+                elbow_vis=vis.get(int(LM.LEFT_ELBOW),  1.0),
+                wrist_vis=vis.get(int(LM.LEFT_WRIST),  1.0))
             r_sp, r_sr, r_ep, r_ey = self._arm_angles(
                 lm[int(LM.RIGHT_SHOULDER)], lm[int(LM.RIGHT_ELBOW)],
-                lm[int(LM.RIGHT_WRIST)], side='right')
+                lm[int(LM.RIGHT_WRIST)], side='right',
+                elbow_vis=vis.get(int(LM.RIGHT_ELBOW), 1.0),
+                wrist_vis=vis.get(int(LM.RIGHT_WRIST), 1.0))
         except KeyError:
             return JointAngles(valid=False)
 
@@ -79,7 +86,9 @@ class JointMapper:
         )
 
     def _arm_angles(self, shoulder: np.ndarray, elbow: np.ndarray,
-                     wrist: np.ndarray, side: str) -> tuple[float, float, float, float]:
+                     wrist: np.ndarray, side: str,
+                     elbow_vis: float = 1.0,
+                     wrist_vis: float = 1.0) -> tuple[float, float, float, float]:
         """Returns (shoulder_pitch, shoulder_roll, elbow_pitch, elbow_yaw)."""
         upper_arm = elbow - shoulder
         forearm   = wrist - elbow
@@ -137,7 +146,14 @@ class JointMapper:
         shoulder_pitch = self._clip(shoulder_pitch, f'{side[0]}_shoulder_pitch')
         shoulder_roll  = self._clip(shoulder_roll,  f'{side[0]}_shoulder_roll')
         elbow_pitch    = self._clip(elbow_pitch,    f'{side[0]}_elbow_pitch')
-        elbow_yaw      = self._clip(elbow_yaw * self._elbow_yaw_gain, f'{side[0]}_elbow_yaw')
+        # Product formula: gain suppresses aggressively when EITHER landmark is uncertain.
+        # vis=1.0 both → full base_gain; vis=0.5 both → 0.25×base_gain (intentional).
+        # Use geometric mean instead if linear scaling is preferred.
+        elbow_vis      = max(0.0, min(elbow_vis, 1.0))
+        wrist_vis      = max(0.0, min(wrist_vis, 1.0))
+        adaptive_gain  = max(self._elbow_yaw_min_gain,
+                             self._elbow_yaw_base_gain * elbow_vis * wrist_vis)
+        elbow_yaw      = self._clip(elbow_yaw * adaptive_gain, f'{side[0]}_elbow_yaw')
         return shoulder_pitch, shoulder_roll, elbow_pitch, elbow_yaw
 
     def _clip(self, val: float, joint_key: str) -> float:

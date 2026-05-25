@@ -141,7 +141,9 @@ def main(args):
     mapper = JointMapper.from_config(
         os.path.join(CFG_DIR, 'joint_limits.yaml'),
         os.path.join(CFG_DIR, 'mapper_params.yaml'))
-    filt   = MultiJointFilter()
+    filt   = MultiJointFilter.from_config(
+        os.path.join(CFG_DIR, 'joint_limits.yaml'),
+        os.path.join(CFG_DIR, 'mapper_params.yaml'))
 
     # Feedback controller (dry-run = simulated robot state)
     use_real_robot = getattr(args, 'robot', None) is not None
