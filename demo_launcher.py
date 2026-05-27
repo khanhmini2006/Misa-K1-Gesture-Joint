@@ -433,6 +433,7 @@ def run_demo(source: str, speed: float) -> bool:
                     with open(out_path, "w") as f:
                         json.dump(rec, f, ensure_ascii=False)
                     print(f"[EXPORT] Saved {len(_rec_buffer)} frames → {out_path}")
+                    _upload_to_robot(out_path)
                     _rec_buffer = []
 
             if source != "webcam":
@@ -463,6 +464,28 @@ def main():
         if not reselect:
             break
     import os as _os; _os._exit(0)
+
+
+ROBOT_URL = os.environ.get("ROBOT_URL", "http://misa-k1.local:8090")
+
+
+def _upload_to_robot(path: str) -> None:
+    """Upload exported JSON to robot playback service. Non-blocking on failure."""
+    try:
+        import requests as _req
+        with open(path, "rb") as f:
+            r = _req.post(
+                f"{ROBOT_URL}/upload",
+                files={"file": (os.path.basename(path), f, "application/json")},
+                timeout=5,
+            )
+        if r.ok:
+            data = r.json()
+            print(f"[UPLOAD] -> {ROBOT_URL}  ({data.get('frame_count', 0)} frames) OK")
+        else:
+            print(f"[UPLOAD] Failed: HTTP {r.status_code}")
+    except Exception as e:
+        print(f"[UPLOAD] Skipped (robot not reachable): {e}")
 
 
 if __name__ == '__main__':
