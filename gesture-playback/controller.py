@@ -49,7 +49,7 @@ class JointController:
         self._pub = None
 
         if not self._dry_run:
-            ChannelFactory.Instance().Init(0, ip)
+            ChannelFactory.Instance().Init(0)
             self._pub = B1LowCmdPublisher()
             self._pub.InitChannel()
         else:
