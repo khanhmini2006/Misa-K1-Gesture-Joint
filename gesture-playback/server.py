@@ -18,10 +18,12 @@ from player import GesturePlayer
 
 app = FastAPI(title="Gesture Playback", version="1.0.0")
 
+_DRY_RUN = bool(os.environ.get("DRY_RUN", ""))
+
 _ctrl = JointController(
     cfg_path=str(Path(__file__).parent / "configs" / "joint_limits.yaml"),
     ip="",
-    dry_run=bool(os.environ.get("DRY_RUN", "")),
+    dry_run=_DRY_RUN,
 )
 player = GesturePlayer(_ctrl)
 
@@ -31,6 +33,22 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
+
+@app.get("/robot-mode")
+async def robot_mode():
+    """Get current robot mode."""
+    if _DRY_RUN:
+        return {"mode": "dry-run", "safe_to_play": True}
+    try:
+        from booster_robotics_sdk_python import B1LocoClient, ChannelFactory, GetModeResponse
+        resp = GetModeResponse()
+        _ctrl._loco.GetMode(resp)
+        mode_str = str(resp.mode)
+        safe = "kWalking" in mode_str
+        return {"mode": mode_str, "safe_to_play": safe}
+    except Exception as e:
+        return {"mode": f"error: {e}", "safe_to_play": False}
+
 
 @app.get("/")
 async def index():
