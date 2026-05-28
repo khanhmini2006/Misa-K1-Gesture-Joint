@@ -393,11 +393,10 @@ def run_demo(source: str, speed: float) -> bool:
                 commanded, actual_q, fault,
                 fps, pose.valid,
                 det_ok / max(det_total, 1) * 100,
-                disp.shape[0])
+                disp.shape[0],
+                rec_active=_rec_active,
+                rec_frames=len(_rec_buffer))
             vis = np.hstack([disp, panel])
-            if _rec_active:
-                cv2.putText(vis, "● REC", (vis.shape[1] - 90, 30),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 220), 2)
             cv2.imshow(win, vis)
 
             key = cv2.waitKey(1) & 0xFF
@@ -425,10 +424,9 @@ def run_demo(source: str, speed: float) -> bool:
                     from datetime import datetime
                     rec = frames_to_recording(_rec_buffer)
                     ts_str = datetime.now().strftime("%Y%m%d_%H%M%S")
-                    if source == "webcam":
-                        out_dir = os.path.expanduser("~/Desktop")
-                    else:
-                        out_dir = os.path.dirname(os.path.abspath(source))
+                    out_dir = os.path.join(
+                        os.path.dirname(os.path.abspath(__file__)), 'recordings')
+                    os.makedirs(out_dir, exist_ok=True)
                     out_path = os.path.join(out_dir, f"gesture_{ts_str}.json")
                     with open(out_path, "w") as f:
                         json.dump(rec, f, ensure_ascii=False)

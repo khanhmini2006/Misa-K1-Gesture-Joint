@@ -80,7 +80,9 @@ def draw_feedback_panel(commanded: JointAngles,
                         actual_q: dict,
                         fault: str,
                         fps: float, pose_ok: bool, det_rate: float,
-                        panel_h: int) -> np.ndarray:
+                        panel_h: int,
+                        rec_active: bool = False,
+                        rec_frames: int = 0) -> np.ndarray:
     pw = 500
     p  = np.full((panel_h, pw, 3), (20, 20, 30), dtype=np.uint8)
 
@@ -89,6 +91,8 @@ def draw_feedback_panel(commanded: JointAngles,
 
     cv2.rectangle(p, (0,0), (pw,44), (40,40,55), -1)
     txt("GESTURE JOINT", 8, 30, (60,200,220), 0.6, 2)
+    if rec_active:
+        txt(f"● REC  {rec_frames}f", pw-120, 30, (0,80,220), 0.55, 2)
 
     y = 55
     pc = (80,220,80) if pose_ok else (60,80,220)
@@ -133,7 +137,9 @@ def draw_feedback_panel(commanded: JointAngles,
 
     cv2.line(p,(8,y),(pw-8,y),(60,60,80),1); y += 8
     txt("Error bar: white<3d  yellow<12d  orange>12d", 8, y, (80,80,90), 0.33)
-    txt("[Q] quit", 8, panel_h-12, (100,100,110), 0.36)
+    cv2.line(p,(8,panel_h-55),(pw-8,panel_h-55),(60,60,80),1)
+    txt("[r] Start/Stop REC  [e] Export JSON  [q] Quit", 8, panel_h-38, (100,180,100), 0.38)
+    txt("[R] Reselect source", 8, panel_h-18, (100,100,110), 0.36)
     return p
 
 
