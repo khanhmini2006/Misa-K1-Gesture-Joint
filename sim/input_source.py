@@ -30,10 +30,12 @@ class InputSource:
     def __init__(self, source: str, target_fps: float = 30.0,
                  crop_top_half: bool = False,
                  crop_region: tuple[float, float] | None = None,
-                 speed: float = 1.0):
+                 speed: float = 1.0,
+                 flip_webcam: bool = True):
         """
         crop_region: (y_start_ratio, y_end_ratio) — vd (0.2, 0.8)
         speed: tốc độ phát video (1.0=bình thường, 1.5=nhanh 1.5x, 2.0=2x)
+        flip_webcam: flip ngang webcam (mirror mode) để trái-phải khớp cử chỉ
         """
         self._source = source
         self._target_fps = target_fps
@@ -42,6 +44,7 @@ class InputSource:
         self._speed = max(0.1, speed)
         self._cap: cv2.VideoCapture | None = None
         self._frame_idx = 0
+        self._flip_webcam = flip_webcam
 
     def __enter__(self) -> "InputSource":
         if self._source == "webcam":
@@ -66,6 +69,8 @@ class InputSource:
             ret, frame = self._cap.read()
             if not ret:
                 break
+            if self._flip_webcam and self.is_webcam:
+                frame = cv2.flip(frame, 1)
             h = frame.shape[0]
             if self._crop_region:
                 y0 = int(h * self._crop_region[0])
