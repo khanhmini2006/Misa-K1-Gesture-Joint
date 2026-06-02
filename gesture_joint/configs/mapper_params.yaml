@@ -1,8 +1,40 @@
 one_euro:
-  min_cutoff: 0.8
-  # beta increased 0.01→0.05: reduces lag on fast arm motion (vẫy tay nhanh)
-  beta:        0.05
-  d_cutoff:    1.0
+  d_cutoff: 1.0
+  # Default — used as fallback for joints without per-joint overrides
+  default:
+    min_cutoff: 0.8
+    beta:       0.05
+  # Per-joint overrides for natural motion
+  joints:
+    l_shoulder_pitch:
+      min_cutoff: 0.8
+      beta:       0.05
+    l_shoulder_roll:
+      min_cutoff: 0.6
+      beta:       0.02   # mượt hơn — elevation ít thay đổi nhanh
+    l_elbow_pitch:
+      min_cutoff: 0.5
+      beta:       0.08   # nhanh hơn — swivel thay đổi đột ngột
+    l_elbow_yaw:
+      min_cutoff: 0.7
+      beta:       0.03   # mượt hơn — bend thay đổi chậm
+    r_shoulder_pitch:
+      min_cutoff: 0.8
+      beta:       0.05
+    r_shoulder_roll:
+      min_cutoff: 0.6
+      beta:       0.02
+    r_elbow_pitch:
+      min_cutoff: 0.5
+      beta:       0.08
+    r_elbow_yaw:
+      min_cutoff: 0.7
+      beta:       0.03
+
+body_frame:
+  # EMA alpha for Y_body (spine direction) smoothing.
+  # Higher = more responsive, lower = smoother.
+  ema_alpha: 0.7
 
 elbow_pitch:
   # Adaptive gain for TWIST (swivel angle).

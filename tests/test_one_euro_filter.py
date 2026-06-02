@@ -181,5 +181,15 @@ def test_multi_joint_filter_from_config():
     assert mf._home_blend_dur_s == trk['blend_duration_s']
     assert mf._home_timeout_s   == trk['home_timeout_s']
     assert mf._home_pull        == trk.get('home_pull', 0.5)
-    assert mf._filters['l_shoulder_pitch']._min_cutoff == oe['min_cutoff']
-    assert mf._filters['l_shoulder_pitch']._beta       == oe['beta']
+    oe_default = oe.get('default', oe)
+    oe_joints  = oe.get('joints', {})
+    # Per-joint overrides or default
+    l_sp_cfg = oe_joints.get('l_shoulder_pitch', {})
+    expected_cutoff = l_sp_cfg.get('min_cutoff', oe_default.get('min_cutoff', 0.8))
+    expected_beta   = l_sp_cfg.get('beta',       oe_default.get('beta', 0.05))
+    assert mf._filters['l_shoulder_pitch']._min_cutoff == expected_cutoff
+    assert mf._filters['l_shoulder_pitch']._beta       == expected_beta
+    # Per-joint: shoulder_roll should be smoother
+    l_sr_cfg = oe_joints.get('l_shoulder_roll', {})
+    assert mf._filters['l_shoulder_roll']._beta < expected_beta, \
+        'shoulder_roll should be smoother than shoulder_pitch'

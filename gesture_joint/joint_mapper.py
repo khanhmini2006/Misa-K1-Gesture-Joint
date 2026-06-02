@@ -54,6 +54,9 @@ class JointMapper:
         self._elbow_pitch_min_gain  = ep_cfg.get('min_gain', 0.05)
         self._last_l_shoulder_roll = -1.570
         self._last_r_shoulder_roll = +1.570
+        bf_cfg = params.get('body_frame', {})
+        self._body_alpha = bf_cfg.get('ema_alpha', 0.7)
+        self._body_y_ema: np.ndarray | None = None
 
     @classmethod
     def from_config(cls, limits_path: str, params_path: str) -> 'JointMapper':
@@ -101,6 +104,14 @@ class JointMapper:
                 y_body = np.array([0.0, -1.0, 0.0])
         else:
             y_body = np.array([0.0, -1.0, 0.0])
+
+        # EMA smooth Y_body to reduce jitter from per-frame noise
+        if self._body_y_ema is not None:
+            y_body = self._body_alpha * y_body + (1.0 - self._body_alpha) * self._body_y_ema
+            n_y = np.linalg.norm(y_body)
+            if n_y > 1e-6:
+                y_body = y_body / n_y
+        self._body_y_ema = y_body.copy()
 
         x_body = right_raw - np.dot(right_raw, y_body) * y_body
         n_x = np.linalg.norm(x_body)

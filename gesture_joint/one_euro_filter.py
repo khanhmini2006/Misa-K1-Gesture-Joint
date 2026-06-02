@@ -97,11 +97,21 @@ class MultiJointFilter:
                  max_velocity_rad_s: float = 2.0,
                  velocity_decay: float = 0.3,
                  home_pull: float = 0.5,
-                 safe_limits: dict | None = None):
-        self._filters = {
-            f: OneEuroFilter(min_cutoff, beta, d_cutoff)
-            for f in self._FIELDS
-        }
+                 safe_limits: dict | None = None,
+                 per_joint: dict | None = None):
+        if per_joint:
+            self._filters = {}
+            for f in self._FIELDS:
+                pj = per_joint.get(f, {})
+                self._filters[f] = OneEuroFilter(
+                    pj.get('min_cutoff', min_cutoff),
+                    pj.get('beta', beta),
+                    d_cutoff)
+        else:
+            self._filters = {
+                f: OneEuroFilter(min_cutoff, beta, d_cutoff)
+                for f in self._FIELDS
+            }
         self._last: dict         = dict(_HOME)
         self._last_raw: dict     = dict(_HOME)   # raw (unfiltered) last valid input
         self._last_dx: dict      = {f: 0.0 for f in self._FIELDS}
@@ -130,6 +140,13 @@ class MultiJointFilter:
         oe  = params.get('one_euro', {})
         trk = limits.get('tracking', {})
 
+        # Per-joint filter parameters (fall back to legacy flat config)
+        oe_default = oe.get('default', {})
+        oe_joints  = oe.get('joints', {})
+        default_min_cutoff = oe_default.get('min_cutoff', oe.get('min_cutoff', 0.8))
+        default_beta       = oe_default.get('beta',       oe.get('beta', 0.05))
+        default_d_cutoff   = oe.get('d_cutoff', 1.0)
+
         # Build safe limits from YAML joints section
         joints = limits.get('joints', {})
         import math
@@ -151,9 +168,10 @@ class MultiJointFilter:
             safe_limits[field] = (lo, hi)
 
         return cls(
-            min_cutoff            = oe.get('min_cutoff', 0.8),
-            beta                  = oe.get('beta', 0.05),
-            d_cutoff              = oe.get('d_cutoff', 1.0),
+            min_cutoff            = default_min_cutoff,
+            beta                  = default_beta,
+            d_cutoff              = default_d_cutoff,
+            per_joint             = oe_joints if oe_joints else None,
             home_timeout_s        = trk.get('home_timeout_s', 2.0),
             home_blend_duration_s = trk.get('blend_duration_s', 0.5),
             max_velocity_rad_s    = trk.get('max_velocity_rad_s', 2.0),
