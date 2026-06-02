@@ -4,7 +4,8 @@ one_euro:
   beta:        0.05
   d_cutoff:    1.0
 
-elbow_yaw:
+elbow_pitch:
+  # Adaptive gain for TWIST (swivel angle).
   # gain = base_gain × wrist_visibility × elbow_visibility
   # When visibility=1.0: gain = base_gain (0.5)
   # When visibility=0.5: gain = base_gain × 0.5 × 0.5 = 0.125

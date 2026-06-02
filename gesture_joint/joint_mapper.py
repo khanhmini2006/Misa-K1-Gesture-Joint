@@ -49,9 +49,9 @@ class JointMapper:
 
     def __init__(self, limits: dict, params: dict):
         self._lim = limits['joints']
-        ey_cfg = params.get('elbow_yaw', {})
-        self._elbow_yaw_base_gain = ey_cfg.get('base_gain', ey_cfg.get('gain', 0.3))
-        self._elbow_yaw_min_gain  = ey_cfg.get('min_gain', 0.05)
+        ep_cfg = params.get('elbow_pitch', params.get('elbow_yaw', {}))
+        self._elbow_pitch_base_gain = ep_cfg.get('base_gain', ep_cfg.get('gain', 0.3))
+        self._elbow_pitch_min_gain  = ep_cfg.get('min_gain', 0.05)
         self._last_l_shoulder_roll = -1.570
         self._last_r_shoulder_roll = +1.570
 
@@ -218,8 +218,8 @@ class JointMapper:
 
         elbow_vis      = max(0.0, min(elbow_vis, 1.0))
         wrist_vis      = max(0.0, min(wrist_vis, 1.0))
-        adaptive_gain  = max(self._elbow_yaw_min_gain,
-                             self._elbow_yaw_base_gain * elbow_vis * wrist_vis)
+        adaptive_gain  = max(self._elbow_pitch_min_gain,
+                             self._elbow_pitch_base_gain * elbow_vis * wrist_vis)
         # LEFT arm TWIST direction is opposite to cross-product natural sign.
         # (RIGHT arm verified correct against vision with natural sign.)
         if side == 'left':

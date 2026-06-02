@@ -22,8 +22,10 @@ REQUIRED_IDX = [int(x) for x in [
     LM.LEFT_SHOULDER, LM.RIGHT_SHOULDER,
     LM.LEFT_ELBOW, LM.RIGHT_ELBOW,
     LM.LEFT_WRIST, LM.RIGHT_WRIST,
-    LM.LEFT_HIP, LM.RIGHT_HIP,
 ]]
+# Bonus landmarks: included when visible, but don't invalidate pose if missing.
+# Hips are used for body frame construction (degraded gracefully to identity).
+BONUS_IDX = [int(LM.LEFT_HIP), int(LM.RIGHT_HIP)]
 MIN_VISIBILITY = 0.35  # Full model has better confidence — can use lower threshold
 
 
@@ -91,6 +93,11 @@ class AsyncPoseEstimator:
         landmarks    = {idx: np.array([wl[idx].x, wl[idx].y, wl[idx].z])
                         for idx in REQUIRED_IDX}
         visibilities = {idx: float(wl[idx].visibility) for idx in REQUIRED_IDX}
+        # Include bonus landmarks (hips) when visible enough for body frame
+        for idx in BONUS_IDX:
+            if wl[idx].visibility >= MIN_VISIBILITY:
+                landmarks[idx]    = np.array([wl[idx].x, wl[idx].y, wl[idx].z])
+                visibilities[idx] = float(wl[idx].visibility)
         self._cb(PoseResult(valid=True, landmarks=landmarks, visibility=visibilities), timestamp_ms)
 
     def close(self) -> None:
