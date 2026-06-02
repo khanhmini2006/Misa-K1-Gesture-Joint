@@ -24,7 +24,7 @@ joints:
     sdk_idx: 4
     urdf_min: -2.270
     urdf_max: +2.270
-    safe_min: 0.000
+    safe_min: -2.000
     safe_max: +2.000
     home: 0.0
 
@@ -56,7 +56,7 @@ joints:
     sdk_idx: 8
     urdf_min: -2.270
     urdf_max: +2.270
-    safe_min: 0.000
+    safe_min: -2.000
     safe_max: +2.000
     home: 0.0
 

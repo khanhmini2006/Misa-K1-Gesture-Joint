@@ -22,6 +22,7 @@ REQUIRED_IDX = [int(x) for x in [
     LM.LEFT_SHOULDER, LM.RIGHT_SHOULDER,
     LM.LEFT_ELBOW, LM.RIGHT_ELBOW,
     LM.LEFT_WRIST, LM.RIGHT_WRIST,
+    LM.LEFT_HIP, LM.RIGHT_HIP,
 ]]
 MIN_VISIBILITY = 0.35  # Full model has better confidence — can use lower threshold
 

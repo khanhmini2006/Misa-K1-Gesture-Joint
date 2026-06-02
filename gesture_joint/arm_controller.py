@@ -1,10 +1,10 @@
 """Wrapper for SDK ArmController.
 
-SDK ArmJoint enum naming bug (verified from dof-map.md + URDF):
-  kLeftYaw=4   -> physically Left_Elbow_PITCH
-  kLeftElbow=5 -> physically Left_Elbow_YAW
-  kRightYaw=8  -> physically Right_Elbow_PITCH
-  kRightElbow=9 -> physically Right_Elbow_YAW
+SDK ArmJoint enum naming bug (verified from URDF K1_22dof.urdf):
+  kLeftYaw=4   → URDF Left_Elbow_Pitch  (trục Y dọc bắp tay → TWIST/swivel)
+  kLeftElbow=5 → URDF Left_Elbow_Yaw    (trục Z ⊥ bắp tay → HINGE/bend)
+  kRightYaw=8  → URDF Right_Elbow_Pitch (trục Y dọc bắp tay → TWIST/swivel)
+  kRightElbow=9 → URDF Right_Elbow_Yaw  (trục Z ⊥ bắp tay → HINGE/bend)
 
 Feedback integration:
   JointController accepts an optional FeedbackController.
@@ -28,9 +28,9 @@ class JointController:
     """Send JointAngles to K1 via ArmController SDK.
 
     dry_run=True: print commands without sending (testing without robot).
-    SDK indices (NOT physical names due to SDK naming bug):
-      2=LeftPitch, 3=LeftRoll, 4=LeftElbowPitch, 5=LeftElbowYaw
-      6=RightPitch, 7=RightRoll, 8=RightElbowPitch, 9=RightElbowYaw
+    SDK indices:
+      2=LeftShoulderPitch, 3=LeftShoulderRoll, 4=LeftElbowPitch(TWIST), 5=LeftElbowYaw(HINGE)
+      6=RightShoulderPitch, 7=RightShoulderRoll, 8=RightElbowPitch(TWIST), 9=RightElbowYaw(HINGE)
     """
 
     _L_PITCH     = 2
