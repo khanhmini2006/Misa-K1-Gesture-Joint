@@ -42,6 +42,7 @@ class GestureRunner:
         self._active_file: Optional[str] = None
         self._on_message: Optional[Callable] = None  # async callback(dict)
         self._joint_task: Optional[asyncio.Task] = None
+        self._last_error: Optional[str] = None
 
     @property
     def status(self) -> str:
@@ -69,6 +70,7 @@ class GestureRunner:
 
         self._status = "running"   # set BEFORE await to prevent race
         self._active_file = filename
+        self._last_error = None
 
         env = os.environ.copy()
         env["LD_LIBRARY_PATH"] = LIB_PATH
@@ -112,16 +114,23 @@ class GestureRunner:
             async for line in self._proc.stdout:
                 text = line.decode(errors="replace").rstrip()
                 await self._emit({"type": "log", "text": text})
+                # Capture [ERROR] lines as last_error for status API
+                if "[ERROR]" in text:
+                    self._last_error = text
             await self._proc.wait()
             code = self._proc.returncode
             if code == 0:
                 self._status = "done"
+                self._last_error = None
                 await self._emit({"type": "log", "text": "[DONE] Gesture complete."})
             else:
                 self._status = "error"
-                await self._emit({"type": "error", "text": f"Process exited with code {code}"})
+                if not self._last_error:
+                    self._last_error = f"Process exited with code {code}"
+                await self._emit({"type": "error", "text": self._last_error})
         except Exception as e:
             self._status = "error"
+            self._last_error = str(e)
             await self._emit({"type": "error", "text": str(e)})
         finally:
             self._proc = None
@@ -189,4 +198,7 @@ class GestureRunner:
             await self._emit({"type": "log", "text": f"[WARN] Joint subscriber: {e}"})
 
     def status_dict(self) -> dict:
-        return {"status": self._status, "active_file": self._active_file}
+        d: dict = {"status": self._status, "active_file": self._active_file}
+        if self._last_error:
+            d["last_error"] = self._last_error
+        return d
