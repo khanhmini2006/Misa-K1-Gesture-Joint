@@ -91,6 +91,31 @@ std::array<float, 8> Interpolate(const GestureFrame& a, const GestureFrame& b, d
     return result;
 }
 
+// Per-joint base PD gains — tuned for K1 arm inertia differences
+// Higher kp for shoulder (heavier), lower for elbow (lighter)
+static const std::array<float, 8> kBaseKp = {{
+    60.f,  // l_shoulder_pitch — highest inertia
+    50.f,  // l_shoulder_roll
+    35.f,  // l_elbow_pitch  — medium
+    30.f,  // l_elbow_yaw    — lowest
+    60.f,  // r_shoulder_pitch
+    50.f,  // r_shoulder_roll
+    35.f,  // r_elbow_pitch
+    30.f,  // r_elbow_yaw
+}};
+static const std::array<float, 8> kBaseKd = {{
+    5.f, 4.f, 3.f, 2.f,
+    5.f, 4.f, 3.f, 2.f,
+}};
+
+// Velocity-adaptive PD: lower kp + higher kd at high speed → less overshoot, more damping
+inline float AdaptiveKp(int joint, float abs_vel) {
+    return std::clamp(kBaseKp[joint] / (1.f + 2.f * abs_vel), 8.f, 150.f);
+}
+inline float AdaptiveKd(int joint, float abs_vel) {
+    return std::clamp(kBaseKd[joint] * (1.f + 1.f * abs_vel), 1.f, 30.f);
+}
+
 void PublishCmd(
     booster::robot::ChannelPublisherPtr<booster_interface::msg::LowCmd>& pub,
     booster_interface::msg::LowCmd& msg,
@@ -103,8 +128,28 @@ void PublishCmd(
         msg.motor_cmd().at(idx).q(angles[j]);
         msg.motor_cmd().at(idx).dq(dq_ff[j]);
         msg.motor_cmd().at(idx).tau(0.f);
-        msg.motor_cmd().at(idx).kp(kp);
-        msg.motor_cmd().at(idx).kd(kd);
+        msg.motor_cmd().at(idx).kp(std::clamp(kp, 5.f, 200.f));
+        msg.motor_cmd().at(idx).kd(std::clamp(kd, 0.5f, 50.f));
+        msg.motor_cmd().at(idx).weight(weight);
+    }
+    pub->Write(&msg);
+}
+
+void PublishCmdAdaptive(
+    booster::robot::ChannelPublisherPtr<booster_interface::msg::LowCmd>& pub,
+    booster_interface::msg::LowCmd& msg,
+    const std::array<float, 8>& angles,
+    const std::array<float, 8>& dq_ff,
+    float weight)
+{
+    for (int j = 0; j < 8; ++j) {
+        float vel = std::abs(dq_ff[j]);
+        int idx = static_cast<int>(kArmJoints[j]);
+        msg.motor_cmd().at(idx).q(angles[j]);
+        msg.motor_cmd().at(idx).dq(dq_ff[j]);
+        msg.motor_cmd().at(idx).tau(0.f);
+        msg.motor_cmd().at(idx).kp(AdaptiveKp(j, vel));
+        msg.motor_cmd().at(idx).kd(AdaptiveKd(j, vel));
         msg.motor_cmd().at(idx).weight(weight);
     }
     pub->Write(&msg);
@@ -187,18 +232,17 @@ int main(int argc, char const* argv[]) {
         msg.motor_cmd().push_back(booster_interface::msg::MotorCmd{});
     }
 
-    const float kKp = 50.f;
-    const float kKd = 4.f;
     const float kControlDt = 0.02f;
     const auto kSleep = std::chrono::milliseconds(20);
 
     // Phase 1: hold first frame position, ramp weight 0→0.5 over 1.5s
+    // Use base kp/kd — velocity is zero so adaptive gains = base
     std::cout << "[INFO] Phase 1: ramping arm control (1.5s)...\n";
     const int kInitSteps = static_cast<int>(1.5f / kControlDt);
     const std::array<float, 8> kZeroDq = {};
     for (int i = 0; i < kInitSteps && !g_stop_requested; ++i) {
         float weight = std::min(static_cast<float>(i) / kInitSteps * 0.5f, 0.5f);
-        PublishCmd(pub, msg, frames[0].angles, kZeroDq, kKp, kKd, weight);
+        PublishCmd(pub, msg, frames[0].angles, kZeroDq, kBaseKp[0], kBaseKd[0], weight);
         std::this_thread::sleep_for(kSleep);
     }
 
@@ -236,7 +280,7 @@ int main(int argc, char const* argv[]) {
             dq_ff.fill(0.f);
         }
 
-        PublishCmd(pub, msg, angles, dq_ff, kKp, kKd, 1.f);
+        PublishCmdAdaptive(pub, msg, angles, dq_ff, 1.f);
         std::this_thread::sleep_for(kSleep);
     }
     std::cout << "[INFO] Playback done.\n";
@@ -248,7 +292,7 @@ int main(int argc, char const* argv[]) {
     const std::array<float, 8> kZeroDqExit = {};
     for (int i = 0; i < kExitSteps; ++i) {
         float weight = 1.f - static_cast<float>(i) / kExitSteps;
-        PublishCmd(pub, msg, frames.back().angles, kZeroDqExit, kKp, kKd, weight);
+        PublishCmd(pub, msg, frames.back().angles, kZeroDqExit, kBaseKp[0], kBaseKd[0], weight);
         std::this_thread::sleep_for(kSleep);
     }
 
