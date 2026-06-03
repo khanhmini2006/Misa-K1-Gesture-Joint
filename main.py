@@ -99,7 +99,7 @@ async def get_status():
 async def ws_endpoint(websocket: WebSocket):
     await websocket.accept()
     _ws_clients.append(websocket)
-    await websocket.send_text(json.dumps({"type": "status", **runner.status_dict()}))
+    await websocket.send_text(json.dumps({"type": "status", **runner.status_dict(), "conflict": check_conflict()}))
     try:
         while True:
             await websocket.receive_text()

@@ -24,7 +24,7 @@
   $: if (logEl && $logs) setTimeout(() => { if (logEl) logEl.scrollTop = logEl.scrollHeight; }, 0);
 </script>
 
-{#if $status !== 'idle' || $logs.length > 0}
+{#if $status !== 'idle' || $logs.length > 0 || $conflict || $lastError}
 <section class="replay-panel">
   <div class="header">
     <span class="title">
