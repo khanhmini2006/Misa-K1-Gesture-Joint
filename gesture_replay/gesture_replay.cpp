@@ -1,6 +1,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <fstream>
 #include <iostream>
 #include <thread>
@@ -15,6 +16,9 @@
 
 using namespace booster::robot::b1;
 using json = nlohmann::json;
+
+static volatile sig_atomic_t g_stop_requested = 0;
+static void on_signal(int) { g_stop_requested = 1; }
 
 struct JointLimits { float min, max; };
 static const std::array<JointLimits, 8> kArmLimits = {{
@@ -112,6 +116,9 @@ int main(int argc, char const* argv[]) {
         return -1;
     }
 
+    signal(SIGTERM, on_signal);
+    signal(SIGINT, on_signal);
+
     std::vector<GestureFrame> frames = LoadGesture(argv[2]);
     if (frames.empty()) {
         std::cerr << "[ERROR] No frames loaded\n";
@@ -124,17 +131,18 @@ int main(int argc, char const* argv[]) {
     loco_client.Init();
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
-    // FIX 3: Check current mode, only switch if needed
+    // Save original mode for restore on exit
     booster::robot::b1::GetModeResponse mode_resp;
     loco_client.GetMode(mode_resp);
-    std::cout << "[INFO] Current mode: " << static_cast<int>(mode_resp.mode_) << "\n";
+    auto original_mode = mode_resp.mode_;
+    std::cout << "[INFO] Current mode: " << static_cast<int>(original_mode) << "\n";
 
-    if (mode_resp.mode_ == booster::robot::RobotMode::kDamping) {
+    if (original_mode == booster::robot::RobotMode::kDamping) {
         std::cerr << "[ERROR] Robot is in kDamping — cannot proceed safely.\n";
         return -1;
     }
 
-    if (mode_resp.mode_ != booster::robot::RobotMode::kWalking) {
+    if (original_mode != booster::robot::RobotMode::kWalking) {
         std::cout << "[INFO] Switching to kWalking...\n";
         int sw = loco_client.ChangeMode(booster::robot::RobotMode::kWalking);
         if (sw != 0) {
@@ -150,6 +158,23 @@ int main(int argc, char const* argv[]) {
         std::cerr << "[ERROR] Failed to enable arm control.\n";
         return -1;
     }
+
+    // RAII guard: always disable custom control and restore mode on scope exit
+    struct ScopeGuard {
+        booster::robot::b1::B1LocoClient* client;
+        booster::robot::RobotMode orig_mode;
+        bool did_switch_mode;
+        ~ScopeGuard() {
+            client->UpperBodyCustomControl(false);
+            std::cout << "[INFO] UpperBodyCustomControl(false) — arm control returned to daemon.\n";
+            if (did_switch_mode) {
+                client->ChangeMode(orig_mode);
+                std::cout << "[INFO] Restored original mode: " << static_cast<int>(orig_mode) << "\n";
+            }
+        }
+    };
+    ScopeGuard guard{&loco_client, original_mode, original_mode != booster::robot::RobotMode::kWalking};
+
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
     booster::robot::ChannelPublisherPtr<booster_interface::msg::LowCmd> pub;
@@ -162,7 +187,6 @@ int main(int argc, char const* argv[]) {
         msg.motor_cmd().push_back(booster_interface::msg::MotorCmd{});
     }
 
-    // FIX 2: Tăng kp để giảm tracking lag
     const float kKp = 50.f;
     const float kKd = 4.f;
     const float kControlDt = 0.02f;
@@ -172,14 +196,16 @@ int main(int argc, char const* argv[]) {
     std::cout << "[INFO] Phase 1: ramping arm control (1.5s)...\n";
     const int kInitSteps = static_cast<int>(1.5f / kControlDt);
     const std::array<float, 8> kZeroDq = {};
-    for (int i = 0; i < kInitSteps; ++i) {
+    for (int i = 0; i < kInitSteps && !g_stop_requested; ++i) {
         float weight = std::min(static_cast<float>(i) / kInitSteps * 0.5f, 0.5f);
         PublishCmd(pub, msg, frames[0].angles, kZeroDq, kKp, kKd, weight);
         std::this_thread::sleep_for(kSleep);
     }
 
-    std::cout << "[INFO] At start position. Press ENTER to start playback...\n";
-    std::cin.get();
+    if (!g_stop_requested) {
+        std::cout << "[INFO] At start position. Press ENTER to start playback...\n";
+        std::cin.get();
+    }
 
     // Phase 2: playback with interpolation + feedforward velocity
     std::cout << "[INFO] Phase 2: playing gesture...\n";
@@ -187,17 +213,19 @@ int main(int argc, char const* argv[]) {
     size_t fi = 0;
 
     while (true) {
+        if (g_stop_requested) {
+            std::cout << "[INFO] Stop requested — ending playback early.\n";
+            break;
+        }
         double elapsed = std::chrono::duration<double>(
             std::chrono::steady_clock::now() - playback_start).count();
 
         if (elapsed >= frames.back().t) break;
 
-        // Advance index to bracket current time
         while (fi + 1 < frames.size() - 1 && frames[fi + 1].t <= elapsed) {
             ++fi;
         }
 
-        // Interpolate position + feedforward velocity from adjacent frames
         std::array<float, 8> angles;
         std::array<float, 8> dq_ff;
         if (fi + 1 < frames.size()) {
@@ -213,9 +241,10 @@ int main(int argc, char const* argv[]) {
     }
     std::cout << "[INFO] Playback done.\n";
 
-    // Phase 3: smooth exit (2s, weight 1→0), dq=0
-    std::cout << "[INFO] Phase 3: releasing arm control (2s)...\n";
-    const int kExitSteps = static_cast<int>(2.0f / kControlDt);
+    // Phase 3: smooth exit — weight→0 to release arm control
+    float exit_duration = g_stop_requested ? 0.5f : 2.0f;
+    std::cout << "[INFO] Phase 3: releasing arm control (" << exit_duration << "s)...\n";
+    const int kExitSteps = static_cast<int>(exit_duration / kControlDt);
     const std::array<float, 8> kZeroDqExit = {};
     for (int i = 0; i < kExitSteps; ++i) {
         float weight = 1.f - static_cast<float>(i) / kExitSteps;
@@ -223,7 +252,9 @@ int main(int argc, char const* argv[]) {
         std::this_thread::sleep_for(kSleep);
     }
 
-    loco_client.UpperBodyCustomControl(false);
-    std::cout << "[INFO] Done. Firmware has arm control.\n";
+    // ScopeGuard destructor runs here — always:
+    //   1. UpperBodyCustomControl(false)
+    //   2. Restore original mode (if we switched it)
+    std::cout << "[INFO] Done. ScopeGuard restoring system control.\n";
     return 0;
 }

@@ -3,14 +3,18 @@
   import { files, status, activeFile, lastError, duration, resetReplay } from '../store.js';
 
   async function playFile(f) {
+    if ($status === 'running') return;
     resetReplay();
+    status.set('running');  // optimistic lock — block other play buttons immediately
     duration.set(f.duration || 0);
+    activeFile.set(f.name);
     const r = await fetch(`/api/run/${encodeURIComponent(f.name)}`, { method: 'POST' });
     if (!r.ok) {
       const err = await r.json();
       status.set('error');
       lastError.set(err.detail || `HTTP ${r.status}`);
       duration.set(0);
+      activeFile.set(null);
     }
   }
 

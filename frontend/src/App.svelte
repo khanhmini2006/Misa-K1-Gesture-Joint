@@ -27,7 +27,7 @@
       if (msg.type === 'log') {
         pushLog(msg.text);
         if (msg.text.includes('Phase 2: playing')) startElapsedTimer();
-        if (msg.text.includes('Done. Firmware') || msg.text.includes('STOPPED')) {
+        if (msg.text.includes('[DONE]') || msg.text.includes('STOPPED') || msg.text.includes('Done.')) {
           stopElapsedTimer();
           status.set(msg.text.includes('STOPPED') ? 'idle' : 'done');
         }

@@ -123,11 +123,13 @@ class GestureRunner:
                 self._status = "done"
                 self._last_error = None
                 await self._emit({"type": "log", "text": "[DONE] Gesture complete."})
+                await self._emit({"type": "status", **self.status_dict()})
             else:
                 self._status = "error"
                 if not self._last_error:
                     self._last_error = f"Process exited with code {code}"
                 await self._emit({"type": "error", "text": self._last_error})
+                await self._emit({"type": "status", **self.status_dict()})
         except Exception as e:
             self._status = "error"
             self._last_error = str(e)
