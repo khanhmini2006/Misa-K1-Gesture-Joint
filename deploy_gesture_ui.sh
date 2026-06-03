@@ -3,22 +3,35 @@
 set -e
 
 ROBOT="booster@misa-k1.local"
-REMOTE_DIR="/home/booster/gesture-ui"
+REMOTE_UI="/home/booster/gesture-ui"
+REMOTE_CPP="/home/booster/gesture_replay"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-echo "[1/3] Sync files to robot..."
+echo "[1/4] Sync web server to robot..."
 cd "${SCRIPT_DIR}"
 sshpass -p '123456' rsync -az --delete \
   --include='main.py' --include='gesture_runner.py' \
   --include='static/' --include='static/**' \
   --exclude='*' \
-  "${SCRIPT_DIR}/" "${ROBOT}:${REMOTE_DIR}/"
+  "${SCRIPT_DIR}/" "${ROBOT}:${REMOTE_UI}/"
 
-echo "[2/3] Install Python deps on robot..."
+echo "[2/4] Sync C++ source to robot..."
+sshpass -p '123456' rsync -az \
+  "${SCRIPT_DIR}/gesture_replay/" "${ROBOT}:${REMOTE_CPP}/"
+
+echo "[3/4] Build C++ binary on robot..."
+sshpass -p '123456' ssh -o 'StrictHostKeyChecking no' "${ROBOT}" "
+  export LD_LIBRARY_PATH=/home/booster/booster_robotics_sdk/lib/aarch64:/home/booster/booster_robotics_sdk/third_party/lib/aarch64
+  cd ${REMOTE_CPP}
+  mkdir -p build && cd build
+  cmake .. -DCMAKE_BUILD_TYPE=Release
+  make -j\$(nproc)
+"
+
+echo "[4/4] Install Python deps + restart service..."
 sshpass -p '123456' ssh -o 'StrictHostKeyChecking no' "${ROBOT}" \
   "pip install --user --quiet 'fastapi>=0.110.0' 'uvicorn[standard]>=0.29.0' 'websockets>=12.0'"
 
-echo "[3/3] Install and restart service..."
 sshpass -p '123456' scp -o 'StrictHostKeyChecking no' \
   booster-gesture-ui.service "${ROBOT}:/tmp/booster-gesture-ui.service"
 sshpass -p '123456' ssh -o 'StrictHostKeyChecking no' "${ROBOT}" "

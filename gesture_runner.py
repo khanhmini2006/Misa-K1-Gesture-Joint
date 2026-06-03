@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable, Optional
 
-BINARY = Path("/home/booster/booster_robotics_sdk/build/gesture_replay")
+BINARY = Path("/home/booster/gesture_replay/build/gesture_replay")
 LIB_PATH = ("/home/booster/booster_robotics_sdk/lib/aarch64:"
             "/home/booster/booster_robotics_sdk/third_party/lib/aarch64")
 GESTURE_JOINT_SERVICE = "booster-gesture-joint.service"
