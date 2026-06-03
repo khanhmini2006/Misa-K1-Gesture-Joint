@@ -151,12 +151,14 @@ class GestureRunner:
                 self._joint_task = None
             self._status = "idle"
             self._active_file = None
+            self._last_error = None
             self._proc = None
             await self._emit({"type": "log", "text": "[STOPPED] Gesture stopped."})
         elif self._status != "idle":
             # Process already exited on its own — just clean up
             self._status = "idle"
             self._active_file = None
+            self._last_error = None
             self._proc = None
             await self._emit({"type": "log", "text": "[STOPPED] Gesture already finished."})
 

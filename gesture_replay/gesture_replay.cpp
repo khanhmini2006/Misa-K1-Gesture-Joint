@@ -168,19 +168,13 @@ int main(int argc, char const* argv[]) {
     const float kControlDt = 0.02f;
     const auto kSleep = std::chrono::milliseconds(20);
 
-    // Phase 1: smooth init → first frame (3s), dq=0 (slow controlled move)
-    std::cout << "[INFO] Phase 1: moving to start position (3s)...\n";
-    const int kInitSteps = static_cast<int>(3.0f / kControlDt);
-    const std::array<float, 8> kZero = {};
+    // Phase 1: hold first frame position, ramp weight 0→0.5 over 1.5s
+    std::cout << "[INFO] Phase 1: ramping arm control (1.5s)...\n";
+    const int kInitSteps = static_cast<int>(1.5f / kControlDt);
     const std::array<float, 8> kZeroDq = {};
     for (int i = 0; i < kInitSteps; ++i) {
-        float progress = static_cast<float>(i) / kInitSteps;
-        std::array<float, 8> interp;
-        for (int j = 0; j < 8; ++j) {
-            interp[j] = kZero[j] + (frames[0].angles[j] - kZero[j]) * progress;
-        }
-        float weight = std::min(progress * 2.f, 1.f);
-        PublishCmd(pub, msg, interp, kZeroDq, kKp, kKd, weight);
+        float weight = std::min(static_cast<float>(i) / kInitSteps * 0.5f, 0.5f);
+        PublishCmd(pub, msg, frames[0].angles, kZeroDq, kKp, kKd, weight);
         std::this_thread::sleep_for(kSleep);
     }
 

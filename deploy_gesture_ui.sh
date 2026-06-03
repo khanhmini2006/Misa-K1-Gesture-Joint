@@ -7,7 +7,14 @@ REMOTE_UI="/home/booster/gesture-ui"
 REMOTE_CPP="/home/booster/gesture_replay"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-echo "[1/4] Sync web server to robot..."
+NPM="/home/tdkhanh/.nvm/versions/node/v20.20.2/lib/node_modules/npm/bin/npm-cli.js"
+
+echo "[1/5] Build frontend..."
+cd "${SCRIPT_DIR}/frontend"
+node "$NPM" install --silent 2>/dev/null
+node "$NPM" run build
+
+echo "[2/5] Sync web server to robot..."
 cd "${SCRIPT_DIR}"
 sshpass -p '123456' rsync -az --delete \
   --include='main.py' --include='gesture_runner.py' \
@@ -15,11 +22,11 @@ sshpass -p '123456' rsync -az --delete \
   --exclude='*' \
   "${SCRIPT_DIR}/" "${ROBOT}:${REMOTE_UI}/"
 
-echo "[2/4] Sync C++ source to robot..."
+echo "[3/5] Sync C++ source to robot..."
 sshpass -p '123456' rsync -az \
   "${SCRIPT_DIR}/gesture_replay/" "${ROBOT}:${REMOTE_CPP}/"
 
-echo "[3/4] Build C++ binary on robot..."
+echo "[4/5] Build C++ binary on robot..."
 sshpass -p '123456' ssh -o 'StrictHostKeyChecking no' "${ROBOT}" "
   export LD_LIBRARY_PATH=/home/booster/booster_robotics_sdk/lib/aarch64:/home/booster/booster_robotics_sdk/third_party/lib/aarch64
   cd ${REMOTE_CPP}
@@ -28,7 +35,7 @@ sshpass -p '123456' ssh -o 'StrictHostKeyChecking no' "${ROBOT}" "
   make -j\$(nproc)
 "
 
-echo "[4/4] Install Python deps + restart service..."
+echo "[5/5] Install Python deps + restart service..."
 sshpass -p '123456' ssh -o 'StrictHostKeyChecking no' "${ROBOT}" \
   "pip install --user --quiet 'fastapi>=0.110.0' 'uvicorn[standard]>=0.29.0' 'websockets>=12.0'"
 
