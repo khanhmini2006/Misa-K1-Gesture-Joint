@@ -163,7 +163,14 @@ class GestureRunner:
             await self._emit({"type": "log", "text": "[STOPPED] Gesture already finished."})
 
     async def _start_joint_subscriber(self) -> None:
-        """Read low_state ~10Hz and emit joint angles while running."""
+        """Read low_state ~10Hz and emit joint angles while running.
+
+        Disabled by default because SDK pybind11 bindings crash the process
+        (SIGABRT) when the subscriber is garbage-collected after replay ends.
+        Set ENABLE_JOINT_SUBSCRIBER=1 to enable (may crash service on replay).
+        """
+        if os.environ.get("ENABLE_JOINT_SUBSCRIBER", "") != "1":
+            return
         try:
             from booster_robotics_sdk_python import (
                 ChannelFactory, B1LowStateSubscriber, B1JointIndex

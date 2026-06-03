@@ -32,7 +32,9 @@ export function stopElapsedTimer() {
 export function resetReplay() {
   stopElapsedTimer();
   elapsed.set(0);
+  status.set('idle');
   lastError.set(null);
+  conflict.set(null);
   logs.set([]);
   joints.set({});
   jointHistory.set([]);
