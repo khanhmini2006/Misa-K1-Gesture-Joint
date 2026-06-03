@@ -1,11 +1,17 @@
 <!-- src/components/FileList.svelte -->
 <script>
-  import { files, status, activeFile, duration, resetReplay } from '../store.js';
+  import { files, status, activeFile, lastError, duration, resetReplay } from '../store.js';
 
   async function playFile(f) {
     resetReplay();
     duration.set(f.duration || 0);
-    await fetch(`/api/run/${encodeURIComponent(f.name)}`, { method: 'POST' });
+    const r = await fetch(`/api/run/${encodeURIComponent(f.name)}`, { method: 'POST' });
+    if (!r.ok) {
+      const err = await r.json();
+      status.set('error');
+      lastError.set(err.detail || `HTTP ${r.status}`);
+      duration.set(0);
+    }
   }
 
   async function deleteFile(name) {
