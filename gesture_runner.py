@@ -67,18 +67,25 @@ class GestureRunner:
         if not path.exists():
             raise FileNotFoundError(f"{filename} not found")
 
+        self._status = "running"   # set BEFORE await to prevent race
+        self._active_file = filename
+
         env = os.environ.copy()
         env["LD_LIBRARY_PATH"] = LIB_PATH
 
-        self._proc = await asyncio.create_subprocess_exec(
-            str(BINARY), "127.0.0.1", str(path),
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            env=env,
-        )
-        self._status = "running"
-        self._active_file = filename
+        try:
+            self._proc = await asyncio.create_subprocess_exec(
+                str(BINARY), "127.0.0.1", str(path),
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                env=env,
+            )
+        except Exception:
+            self._status = "error"
+            self._active_file = None
+            raise
+
         self._joint_task = asyncio.create_task(self._start_joint_subscriber())
 
         # Auto-send Enter for "Press ENTER" prompts (after Phase 1 = 3s init)
@@ -91,9 +98,12 @@ class GestureRunner:
         if not self._proc:
             return
         await asyncio.sleep(4.0)   # Phase 1 takes 3s + margin
-        if self._proc and self._proc.stdin:
-            self._proc.stdin.write(b"\n")
-            await self._proc.stdin.drain()
+        try:
+            if self._proc and self._proc.stdin:
+                self._proc.stdin.write(b"\n")
+                await self._proc.stdin.drain()
+        except (BrokenPipeError, ProcessLookupError):
+            pass  # process already exited
 
     async def _stream_stdout(self) -> None:
         if not self._proc or not self._proc.stdout:
@@ -134,6 +144,12 @@ class GestureRunner:
             self._active_file = None
             self._proc = None
             await self._emit({"type": "log", "text": "[STOPPED] Gesture stopped."})
+        elif self._status != "idle":
+            # Process already exited on its own — just clean up
+            self._status = "idle"
+            self._active_file = None
+            self._proc = None
+            await self._emit({"type": "log", "text": "[STOPPED] Gesture already finished."})
 
     async def _start_joint_subscriber(self) -> None:
         """Read low_state ~10Hz and emit joint angles while running."""
