@@ -1,0 +1,34 @@
+import sys, os
+sys.path.insert(0, '..')
+import pytest
+from gesture_joint.csv_loader import load_csv
+from gesture_joint.joint_mapper import JointAngles
+
+_HEADER = ("t,l_shoulder_pitch,l_shoulder_roll,l_elbow_pitch,l_elbow_yaw,"
+           "r_shoulder_pitch,r_shoulder_roll,r_elbow_pitch,r_elbow_yaw")
+
+
+def _write_csv(tmp_path, lines: list[str]) -> str:
+    p = tmp_path / "test.csv"
+    p.write_text("\n".join([_HEADER] + lines) + "\n")
+    return str(p)
+
+
+def test_load_valid_csv_returns_frames(tmp_path):
+    path = _write_csv(tmp_path, [
+        "0.0,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8",
+        "0.1,0.11,0.21,0.31,0.41,0.51,0.61,0.71,0.81",
+    ])
+
+    frames = load_csv(path)
+
+    assert len(frames) == 2
+    t0, angles0 = frames[0]
+    assert t0 == pytest.approx(0.0)
+    assert isinstance(angles0, JointAngles)
+    assert angles0.valid is True
+    assert angles0.l_shoulder_pitch == pytest.approx(0.1)
+    assert angles0.r_elbow_yaw == pytest.approx(0.8)
+    t1, angles1 = frames[1]
+    assert t1 == pytest.approx(0.1)
+    assert angles1.l_shoulder_pitch == pytest.approx(0.11)
