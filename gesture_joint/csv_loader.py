@@ -12,6 +12,7 @@ needlessly distort an already-smooth offline trajectory).
 from __future__ import annotations
 import csv
 import math
+import os
 
 import yaml
 
@@ -23,8 +24,10 @@ REQUIRED_COLUMNS = [
 ]
 _JOINT_COLUMNS = REQUIRED_COLUMNS[1:]
 
+_DEFAULT_LIMITS_PATH = os.path.join(os.path.dirname(__file__), 'configs', 'joint_limits.yaml')
 
-def load_csv(path: str, limits_path: str = 'gesture_joint/configs/joint_limits.yaml'
+
+def load_csv(path: str, limits_path: str = _DEFAULT_LIMITS_PATH
              ) -> list[tuple[float, JointAngles]]:
     with open(limits_path) as f:
         limits = yaml.safe_load(f)['joints']
