@@ -52,3 +52,54 @@ def test_non_finite_timestamp_raises(tmp_path, bad_value):
 
     with pytest.raises(ValueError, match="non-finite"):
         load_csv(path)
+
+
+def test_missing_column_raises_value_error(tmp_path):
+    p = tmp_path / "bad.csv"
+    p.write_text(
+        "t,l_shoulder_pitch,l_shoulder_roll,l_elbow_pitch,l_elbow_yaw,"
+        "r_shoulder_pitch,r_shoulder_roll,r_elbow_pitch\n"  # missing r_elbow_yaw
+        "0.0,0.1,0.2,0.3,0.4,0.5,0.6,0.7\n"
+    )
+
+    with pytest.raises(ValueError, match="r_elbow_yaw"):
+        load_csv(str(p))
+
+
+def test_empty_file_raises_value_error(tmp_path):
+    path = _write_csv(tmp_path, [])
+
+    with pytest.raises(ValueError, match="no data rows"):
+        load_csv(path)
+
+
+def test_non_increasing_t_raises_value_error(tmp_path):
+    path = _write_csv(tmp_path, [
+        "0.0,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8",
+        "0.0,0.11,0.21,0.31,0.41,0.51,0.61,0.71,0.81",  # same t as row 1
+    ])
+
+    with pytest.raises(ValueError, match="not strictly increasing"):
+        load_csv(path)
+
+
+def test_non_numeric_value_raises_value_error(tmp_path):
+    path = _write_csv(tmp_path, [
+        "0.0,not_a_number,0.2,0.3,0.4,0.5,0.6,0.7,0.8",
+    ])
+
+    with pytest.raises(ValueError, match="row 1"):
+        load_csv(path)
+
+
+def test_extra_column_is_ignored(tmp_path):
+    p = tmp_path / "extra.csv"
+    p.write_text(
+        _HEADER + ",head_yaw\n"
+        "0.0,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.05\n"
+    )
+
+    frames = load_csv(str(p))
+
+    assert len(frames) == 1
+    assert frames[0][1].l_shoulder_pitch == pytest.approx(0.1)
