@@ -28,7 +28,8 @@ def convert(input_csv: str, output_json: str) -> dict:
 
 def _default_output_path(input_csv: str) -> str:
     stem = os.path.splitext(os.path.basename(input_csv))[0]
-    return os.path.join('recordings', f'{stem}.json')
+    return os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), 'recordings', f'{stem}.json')
 
 
 def main():

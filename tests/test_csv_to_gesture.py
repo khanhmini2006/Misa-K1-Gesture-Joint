@@ -1,4 +1,4 @@
-import sys, os, json
+import sys, json
 sys.path.insert(0, '..')
 import pytest
 from csv_to_gesture import convert
@@ -38,3 +38,16 @@ def test_convert_overwrites_existing_output(tmp_path):
     data = json.loads(out_path.read_text())
     assert "old" not in data
     assert data["metadata"]["frame_count"] == 1
+
+
+def test_convert_default_output_path_is_file_relative(tmp_path, monkeypatch):
+    csv_path = tmp_path / "in.csv"
+    csv_path.write_text(_HEADER + "\n0.0,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8\n")
+    monkeypatch.chdir(tmp_path)  # simulate running from a different CWD
+
+    from csv_to_gesture import _default_output_path
+    result = _default_output_path(str(csv_path))
+
+    assert "recordings" in result
+    # should NOT be relative to the (unrelated) tmp_path CWD
+    assert not result.startswith(str(tmp_path))
