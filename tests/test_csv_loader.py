@@ -88,7 +88,7 @@ def test_non_numeric_value_raises_value_error(tmp_path):
         "0.0,not_a_number,0.2,0.3,0.4,0.5,0.6,0.7,0.8",
     ])
 
-    with pytest.raises(ValueError, match="row 1"):
+    with pytest.raises(ValueError, match="could not parse"):
         load_csv(path)
 
 
