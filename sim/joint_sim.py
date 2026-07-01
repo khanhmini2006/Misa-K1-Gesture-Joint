@@ -121,9 +121,9 @@ def run_csv(args: argparse.Namespace) -> None:
     data  = mujoco.MjData(model)
     angles_to_mujoco(model, data, JointAngles(valid=True))
 
-    start = time.monotonic()
-    idx = 0
     with mujoco.viewer.launch_passive(model, data) as viewer:
+        start = time.monotonic()
+        idx = 0
         while viewer.is_running() and idx < len(frames):
             target_t, angles = frames[idx]
             elapsed = time.monotonic() - start
