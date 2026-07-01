@@ -56,6 +56,16 @@ python sim/joint_sim.py --input video.mp4
 # Requires: ../../booster_assets/robots/K1/K1_22dof.xml
 ```
 
+### Preview / convert pre-computed joint-angle CSV (e.g. GMR retargeting output)
+```bash
+# Preview in MuJoCo before trusting the trajectory
+python sim/joint_sim.py --csv path/to/arms.csv
+
+# Export to gesture JSON for real-robot replay (existing upload/replay path, unchanged)
+python csv_to_gesture.py --input path/to/arms.csv --output recordings/arms.json
+```
+CSV needs a header row with these columns (order-independent, extra columns ignored): `t, l_shoulder_pitch, l_shoulder_roll, l_elbow_pitch, l_elbow_yaw, r_shoulder_pitch, r_shoulder_roll, r_elbow_pitch, r_elbow_yaw`. Values are clipped to `urdf_min`/`urdf_max` from `joint_limits.yaml` — the same bounds `gesture_replay.cpp` enforces, not the tighter `safe_min`/`safe_max` used to tame live MediaPipe jitter. See `gesture_joint/csv_loader.py` and `docs/superpowers/specs/2026-07-01-csv-arm-input-design.md`.
+
 ### Build C++ binary (must run ON robot)
 ```bash
 ssh booster@misa-k1.local
