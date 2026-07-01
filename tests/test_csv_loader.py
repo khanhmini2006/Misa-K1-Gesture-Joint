@@ -103,3 +103,28 @@ def test_extra_column_is_ignored(tmp_path):
 
     assert len(frames) == 1
     assert frames[0][1].l_shoulder_pitch == pytest.approx(0.1)
+
+
+def test_values_beyond_urdf_limits_are_clipped(tmp_path):
+    # l_elbow_yaw urdf range is [-2.44, 0.0] — feed values far outside both ends
+    path = _write_csv(tmp_path, [
+        "0.0,0.0,0.0,0.0,-99.0,0.0,0.0,0.0,99.0",
+    ])
+
+    frames = load_csv(path)
+
+    _, angles = frames[0]
+    assert angles.l_elbow_yaw == pytest.approx(-2.44)
+    assert angles.r_elbow_yaw == pytest.approx(2.44)
+
+
+def test_values_within_urdf_limits_pass_through_unchanged(tmp_path):
+    path = _write_csv(tmp_path, [
+        "0.0,-3.316,-1.74,-2.27,-2.44,1.22,1.74,2.27,2.44",
+    ])
+
+    frames = load_csv(path)
+
+    _, angles = frames[0]
+    assert angles.l_shoulder_pitch == pytest.approx(-3.316)
+    assert angles.r_elbow_yaw == pytest.approx(2.44)
