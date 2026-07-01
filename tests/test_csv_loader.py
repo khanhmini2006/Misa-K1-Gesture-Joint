@@ -1,4 +1,4 @@
-import sys, os
+import sys
 sys.path.insert(0, '..')
 import pytest
 from gesture_joint.csv_loader import load_csv
@@ -32,3 +32,23 @@ def test_load_valid_csv_returns_frames(tmp_path):
     t1, angles1 = frames[1]
     assert t1 == pytest.approx(0.1)
     assert angles1.l_shoulder_pitch == pytest.approx(0.11)
+
+
+@pytest.mark.parametrize("bad_value", ["nan", "inf", "-inf"])
+def test_non_finite_joint_value_raises(tmp_path, bad_value):
+    path = _write_csv(tmp_path, [
+        f"0.0,{bad_value},0.2,0.3,0.4,0.5,0.6,0.7,0.8",
+    ])
+
+    with pytest.raises(ValueError, match="non-finite"):
+        load_csv(path)
+
+
+@pytest.mark.parametrize("bad_value", ["nan", "inf", "-inf"])
+def test_non_finite_timestamp_raises(tmp_path, bad_value):
+    path = _write_csv(tmp_path, [
+        f"{bad_value},0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8",
+    ])
+
+    with pytest.raises(ValueError, match="non-finite"):
+        load_csv(path)

@@ -10,7 +10,8 @@ safe_min/safe_max (those exist to tame live MediaPipe jitter and would
 needlessly distort an already-smooth offline trajectory).
 """
 from __future__ import annotations
-import csv as csv_module
+import csv
+import math
 
 import yaml
 
@@ -29,7 +30,7 @@ def load_csv(path: str, limits_path: str = 'gesture_joint/configs/joint_limits.y
         limits = yaml.safe_load(f)['joints']
 
     with open(path, newline='') as f:
-        reader = csv_module.DictReader(f)
+        reader = csv.DictReader(f)
         fieldnames = reader.fieldnames or []
         missing = [c for c in REQUIRED_COLUMNS if c not in fieldnames]
         if missing:
@@ -48,6 +49,9 @@ def load_csv(path: str, limits_path: str = 'gesture_joint/configs/joint_limits.y
             values = {col: float(row[col]) for col in _JOINT_COLUMNS}
         except (ValueError, TypeError) as e:
             raise ValueError(f"CSV row {row_num}: could not parse float value ({e})")
+
+        if not math.isfinite(t) or any(not math.isfinite(v) for v in values.values()):
+            raise ValueError(f"CSV row {row_num}: non-finite value (NaN/Inf) not allowed")
 
         if prev_t is not None and t <= prev_t:
             raise ValueError(
