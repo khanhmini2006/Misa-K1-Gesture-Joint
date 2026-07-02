@@ -21,21 +21,18 @@ static volatile sig_atomic_t g_stop_requested = 0;
 static void on_signal(int) { g_stop_requested = 1; }
 
 struct JointLimits { float min, max; };
-static const std::array<JointLimits, 10> kArmLimits = {{
-    {-1.00f,  1.00f},  // head_yaw
-    {-0.35f,  0.86f},  // head_pitch
-    {-3.14f,  3.14f},  // l_shoulder_pitch
-    {-1.57f,  1.57f},  // l_shoulder_roll
-    {-2.79f,  2.79f},  // l_elbow_pitch
-    {-1.57f,  1.57f},  // l_elbow_yaw
-    {-3.14f,  3.14f},  // r_shoulder_pitch
-    {-1.57f,  1.57f},  // r_shoulder_roll
-    {-2.79f,  2.79f},  // r_elbow_pitch
-    {-1.57f,  1.57f},  // r_elbow_yaw
+static const std::array<JointLimits, 8> kArmLimits = {{
+    {-3.32f,  1.22f},  // l_shoulder_pitch
+    {-1.74f,  1.57f},  // l_shoulder_roll
+    {-2.27f,  2.27f},  // l_elbow_pitch
+    {-2.44f,  0.00f},  // l_elbow_yaw
+    {-3.32f,  1.22f},  // r_shoulder_pitch
+    {-1.57f,  1.74f},  // r_shoulder_roll
+    {-2.27f,  2.27f},  // r_elbow_pitch
+    { 0.00f,  2.44f},  // r_elbow_yaw
 }};
 
-static const std::array<JointIndexK1, 10> kArmJoints = {{
-    JointIndexK1::kHeadYaw,           JointIndexK1::kHeadPitch,
+static const std::array<JointIndexK1, 8> kArmJoints = {{
     JointIndexK1::kLeftShoulderPitch,  JointIndexK1::kLeftShoulderRoll,
     JointIndexK1::kLeftElbowPitch,     JointIndexK1::kLeftElbowYaw,
     JointIndexK1::kRightShoulderPitch, JointIndexK1::kRightShoulderRoll,
@@ -43,14 +40,13 @@ static const std::array<JointIndexK1, 10> kArmJoints = {{
 }};
 
 static const char* kJointNames[] = {
-    "head_yaw", "head_pitch",
     "l_shoulder_pitch", "l_shoulder_roll", "l_elbow_pitch", "l_elbow_yaw",
     "r_shoulder_pitch", "r_shoulder_roll", "r_elbow_pitch", "r_elbow_yaw",
 };
 
 struct GestureFrame {
     double t;
-    std::array<float, 10> angles;
+    std::array<float, 8> angles;
 };
 
 std::vector<GestureFrame> LoadGesture(const std::string& path) {
@@ -61,7 +57,7 @@ std::vector<GestureFrame> LoadGesture(const std::string& path) {
     for (const auto& jf : j["frames"]) {
         GestureFrame fr;
         fr.t = jf["t"].get<double>();
-        for (int i = 0; i < 10; ++i) {
+        for (int i = 0; i < 8; ++i) {
             float v = jf["angles"][kJointNames[i]].get<float>();
             fr.angles[i] = std::clamp(v, kArmLimits[i].min, kArmLimits[i].max);
         }
@@ -72,24 +68,11 @@ std::vector<GestureFrame> LoadGesture(const std::string& path) {
     return frames;
 }
 
-// Compute velocity from two adjacent frames (rad/s)
-std::array<float, 10> CalcVelocity(const GestureFrame& a, const GestureFrame& b) {
-    std::array<float, 10> dq;
-    float dt = static_cast<float>(b.t - a.t);
-    if (dt <= 0.f) { dq.fill(0.f); return dq; }
-    for (int i = 0; i < 10; ++i) {
-        dq[i] = std::clamp((b.angles[i] - a.angles[i]) / dt,
-                           -3.0f, 3.0f);  // cap at 3 rad/s (safe)
-    }
-    return dq;
-}
-
-// FIX 1: Linear interpolate between two frames
-std::array<float, 10> Interpolate(const GestureFrame& a, const GestureFrame& b, double t) {
+std::array<float, 8> Interpolate(const GestureFrame& a, const GestureFrame& b, double t) {
     if (b.t <= a.t) return a.angles;
     float alpha = std::clamp(static_cast<float>((t - a.t) / (b.t - a.t)), 0.f, 1.f);
-    std::array<float, 10> result;
-    for (int i = 0; i < 10; ++i) {
+    std::array<float, 8> result;
+    for (int i = 0; i < 8; ++i) {
         result[i] = a.angles[i] + (b.angles[i] - a.angles[i]) * alpha;
     }
     return result;
@@ -97,9 +80,7 @@ std::array<float, 10> Interpolate(const GestureFrame& a, const GestureFrame& b, 
 
 // Per-joint base PD gains — tuned for K1 arm inertia differences
 // Higher kp for shoulder (heavier), lower for elbow (lighter)
-static const std::array<float, 10> kBaseKp = {{
-    25.f,  // head_yaw  — lightest inertia
-    25.f,  // head_pitch
+static const std::array<float, 8> kBaseKp = {{
     60.f,  // l_shoulder_pitch — highest inertia
     50.f,  // l_shoulder_roll
     35.f,  // l_elbow_pitch  — medium
@@ -109,8 +90,7 @@ static const std::array<float, 10> kBaseKp = {{
     35.f,  // r_elbow_pitch
     30.f,  // r_elbow_yaw
 }};
-static const std::array<float, 10> kBaseKd = {{
-    2.f, 3.f,  // head
+static const std::array<float, 8> kBaseKd = {{
     5.f, 4.f, 3.f, 2.f,  // left arm
     5.f, 4.f, 3.f, 2.f,  // right arm
 }};
@@ -123,14 +103,42 @@ inline float AdaptiveKd(int joint, float abs_vel) {
     return std::clamp(kBaseKd[joint] * (1.f + 1.f * abs_vel), 1.f, 30.f);
 }
 
-void PublishCmd(
+// Per-joint velocity limits (gesture-safety.md): shoulder 1.5, elbow 2.0 rad/s
+static const std::array<float, 8> kMaxJointVelocity = {{
+    1.5f,  // l_shoulder_pitch
+    1.5f,  // l_shoulder_roll
+    2.0f,  // l_elbow_pitch
+    2.0f,  // l_elbow_yaw
+    1.5f,  // r_shoulder_pitch
+    1.5f,  // r_shoulder_roll
+    2.0f,  // r_elbow_pitch
+    2.0f,  // r_elbow_yaw
+}};
+
+// Clamp target position delta to per-joint velocity limit each 20ms step
+inline std::array<float, 8> ClampVelocity(
+    const std::array<float, 8>& target,
+    std::array<float, 8>& current,
+    float dt)
+{
+    std::array<float, 8> result;
+    for (int j = 0; j < 8; ++j) {
+        float max_delta = kMaxJointVelocity[j] * dt;
+        float delta = std::clamp(target[j] - current[j], -max_delta, max_delta);
+        result[j] = current[j] + delta;
+        current[j] = result[j];
+    }
+    return result;
+}
+
+bool PublishCmd(
     booster::robot::ChannelPublisherPtr<booster_interface::msg::LowCmd>& pub,
     booster_interface::msg::LowCmd& msg,
-    const std::array<float, 10>& angles,
-    const std::array<float, 10>& dq_ff,
+    const std::array<float, 8>& angles,
+    const std::array<float, 8>& dq_ff,
     float kp, float kd, float weight)
 {
-    for (int j = 0; j < 10; ++j) {
+    for (int j = 0; j < 8; ++j) {
         int idx = static_cast<int>(kArmJoints[j]);
         msg.motor_cmd().at(idx).q(angles[j]);
         msg.motor_cmd().at(idx).dq(dq_ff[j]);
@@ -139,17 +147,17 @@ void PublishCmd(
         msg.motor_cmd().at(idx).kd(std::clamp(kd, 0.5f, 50.f));
         msg.motor_cmd().at(idx).weight(weight);
     }
-    pub->Write(&msg);
+    return pub->Write(&msg);
 }
 
-void PublishCmdAdaptive(
+bool PublishCmdAdaptive(
     booster::robot::ChannelPublisherPtr<booster_interface::msg::LowCmd>& pub,
     booster_interface::msg::LowCmd& msg,
-    const std::array<float, 10>& angles,
-    const std::array<float, 10>& dq_ff,
+    const std::array<float, 8>& angles,
+    const std::array<float, 8>& dq_ff,
     float weight)
 {
-    for (int j = 0; j < 10; ++j) {
+    for (int j = 0; j < 8; ++j) {
         float vel = std::abs(dq_ff[j]);
         int idx = static_cast<int>(kArmJoints[j]);
         msg.motor_cmd().at(idx).q(angles[j]);
@@ -159,7 +167,7 @@ void PublishCmdAdaptive(
         msg.motor_cmd().at(idx).kd(AdaptiveKd(j, vel));
         msg.motor_cmd().at(idx).weight(weight);
     }
-    pub->Write(&msg);
+    return pub->Write(&msg);
 }
 
 int main(int argc, char const* argv[]) {
@@ -185,7 +193,11 @@ int main(int argc, char const* argv[]) {
 
     // Save original mode for restore on exit
     booster::robot::b1::GetModeResponse mode_resp;
-    loco_client.GetMode(mode_resp);
+    int32_t get_ret = loco_client.GetMode(mode_resp);
+    if (get_ret != 0) {
+        std::cerr << "[ERROR] GetMode failed, ret=" << get_ret << "\n";
+        return -1;
+    }
     auto original_mode = mode_resp.mode_;
     std::cout << "[INFO] Current mode: " << static_cast<int>(original_mode) << "\n";
 
@@ -246,7 +258,7 @@ int main(int argc, char const* argv[]) {
     // Use base kp/kd — velocity is zero so adaptive gains = base
     std::cout << "[INFO] Phase 1: ramping arm control (1.5s)...\n";
     const int kInitSteps = static_cast<int>(1.5f / kControlDt);
-    const std::array<float, 10> kZeroDq = {};
+    const std::array<float, 8> kZeroDq = {};
     for (int i = 0; i < kInitSteps && !g_stop_requested; ++i) {
         float weight = std::min(static_cast<float>(i) / kInitSteps * 0.5f, 0.5f);
         PublishCmd(pub, msg, frames[0].angles, kZeroDq, kBaseKp[0], kBaseKd[0], weight);
@@ -263,6 +275,10 @@ int main(int argc, char const* argv[]) {
     const auto playback_start = std::chrono::steady_clock::now();
     size_t fi = 0;
 
+    // Track current commanded position for per-step velocity clamping
+    std::array<float, 8> current_angles = frames[0].angles;
+    int write_fail_count = 0;
+
     while (true) {
         if (g_stop_requested) {
             std::cout << "[INFO] Stop requested — ending playback early.\n";
@@ -277,26 +293,82 @@ int main(int argc, char const* argv[]) {
             ++fi;
         }
 
-        std::array<float, 10> angles;
-        std::array<float, 10> dq_ff;
+        std::array<float, 8> target_angles;
         if (fi + 1 < frames.size()) {
-            angles = Interpolate(frames[fi], frames[fi + 1], elapsed);
-            dq_ff  = CalcVelocity(frames[fi], frames[fi + 1]);
+            target_angles = Interpolate(frames[fi], frames[fi + 1], elapsed);
         } else {
-            angles = frames.back().angles;
-            dq_ff.fill(0.f);
+            target_angles = frames.back().angles;
         }
 
-        PublishCmdAdaptive(pub, msg, angles, dq_ff, 1.f);
+        // ClampVelocity mutates current_angles to match its return value, so the
+        // pre-call value must be snapshotted here — diffing against current_angles
+        // after the call would always yield zero.
+        std::array<float, 8> prev_angles = current_angles;
+        std::array<float, 8> cmd_angles = ClampVelocity(target_angles, current_angles, kControlDt);
+
+        // Compute dq_ff from clamped delta (not raw frame velocity) so feedforward
+        // matches the actually-commanded motion — avoids PD mismatch at firmware level
+        std::array<float, 8> dq_ff;
+        for (int j = 0; j < 8; ++j) {
+            dq_ff[j] = (cmd_angles[j] - prev_angles[j]) / kControlDt;
+        }
+
+        bool ok = PublishCmdAdaptive(pub, msg, cmd_angles, dq_ff, 1.f);
+        if (!ok) {
+            if (++write_fail_count >= 5) {
+                std::cerr << "[ERROR] DDS write failed " << write_fail_count
+                          << " times — aborting.\n";
+                break;
+            }
+        } else {
+            write_fail_count = 0;
+        }
         std::this_thread::sleep_for(kSleep);
     }
     std::cout << "[INFO] Playback done.\n";
+
+    // Converge current_angles to the trajectory's final position under velocity
+    // clamp before ramp-out. Phase 2's exit check runs before that iteration's
+    // clamp/publish, so current_angles can still lag frames.back().angles when
+    // the loop exits — without this step, Phase 3 would command
+    // frames.back().angles directly at full weight, producing exactly the
+    // sudden jump ClampVelocity exists to prevent.
+    // Cap sized to the worst-case single-joint traversal at its own velocity
+    // limit across the full URDF range (~3.0s for shoulder_pitch), plus margin.
+    const int kConvergeSteps = static_cast<int>(4.0f / kControlDt);
+    bool converged = false;
+    int converge_step = 0;
+    for (; converge_step < kConvergeSteps && !g_stop_requested; ++converge_step) {
+        converged = true;
+        for (int j = 0; j < 8; ++j) {
+            if (std::abs(frames.back().angles[j] - current_angles[j]) > 1e-4f) {
+                converged = false;
+                break;
+            }
+        }
+        if (converged) break;
+
+        std::array<float, 8> prev_angles = current_angles;
+        std::array<float, 8> cmd_angles =
+            ClampVelocity(frames.back().angles, current_angles, kControlDt);
+        std::array<float, 8> dq_ff;
+        for (int j = 0; j < 8; ++j) {
+            dq_ff[j] = (cmd_angles[j] - prev_angles[j]) / kControlDt;
+        }
+        PublishCmdAdaptive(pub, msg, cmd_angles, dq_ff, 1.f);
+        std::this_thread::sleep_for(kSleep);
+    }
+    if (!converged && !g_stop_requested) {
+        std::cerr << "[WARN] Convergence to final pose incomplete after "
+                   << converge_step * kControlDt << "s — Phase 3 will jump the "
+                   << "remaining delta.\n";
+    }
 
     // Phase 3: smooth exit — weight→0 to release arm control
     float exit_duration = g_stop_requested ? 0.5f : 2.0f;
     std::cout << "[INFO] Phase 3: releasing arm control (" << exit_duration << "s)...\n";
     const int kExitSteps = static_cast<int>(exit_duration / kControlDt);
-    const std::array<float, 10> kZeroDqExit = {};
+    const std::array<float, 8> kZeroDqExit = {};
     for (int i = 0; i < kExitSteps; ++i) {
         float weight = 1.f - static_cast<float>(i) / kExitSteps;
         PublishCmd(pub, msg, frames.back().angles, kZeroDqExit, kBaseKp[0], kBaseKd[0], weight);
