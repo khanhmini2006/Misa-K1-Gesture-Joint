@@ -410,7 +410,7 @@ int main(int argc, char const* argv[]) {
         PublishCmdAdaptive(pub, msg, cmd_angles, dq_ff, 1.f);
         std::this_thread::sleep_for(kSleep);
     }
-    if (!converged && !g_stop_requested) {
+    if (!converged && !g_stop_requested && !g_fall_detected && !g_overheat_detected) {
         std::cerr << "[WARN] Convergence to final pose incomplete after "
                    << converge_step * kControlDt << "s — Phase 3 will jump the "
                    << "remaining delta.\n";
