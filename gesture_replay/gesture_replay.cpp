@@ -7,11 +7,14 @@
 #include <thread>
 #include <vector>
 
+#include <booster/idl/b1/FallDownState.h>
 #include <booster/idl/b1/LowCmd.h>
+#include <booster/idl/b1/LowState.h>
 #include <booster/idl/b1/MotorCmd.h>
 #include <booster/robot/b1/b1_loco_client.hpp>
 #include <booster/robot/b1/b1_api_const.hpp>
 #include <booster/robot/channel/channel_publisher.hpp>
+#include <booster/robot/channel/channel_subscriber.hpp>
 #include <booster/third_party/nlohmann_json/json.hpp>
 
 using namespace booster::robot::b1;
@@ -19,6 +22,34 @@ using json = nlohmann::json;
 
 static volatile sig_atomic_t g_stop_requested = 0;
 static void on_signal(int) { g_stop_requested = 1; }
+
+// Fall-down monitor — independent from the DDS write-failure check below,
+// which only catches network loss, not a physical fall.
+static volatile sig_atomic_t g_fall_detected = 0;
+void OnFallDown(const void* msg) {
+    auto* s = static_cast<const booster_interface::msg::FallDownState*>(msg);
+    auto state = s->fall_down_state();
+    if (state == booster_interface::msg::IS_FALLING ||
+        state == booster_interface::msg::HAS_FALLEN) {
+        g_fall_detected = 1;
+    }
+}
+
+// Overheat monitor on the 8 arm joints (motor_state_parallel indices 2-9).
+static volatile sig_atomic_t g_overheat_detected = 0;
+static const std::array<int, 8> kArmMotorIdx = {2, 3, 4, 5, 6, 7, 8, 9};
+static const float kOverheatStopC = 65.f;  // matches GESTURE_TEMP_STOP in rules/gesture-safety.md
+void OnLowState(const void* msg) {
+    auto* s = static_cast<const booster_interface::msg::LowState*>(msg);
+    const auto& motors = s->motor_state_parallel();
+    for (int idx : kArmMotorIdx) {
+        if (idx < static_cast<int>(motors.size()) &&
+            motors[idx].temperature() >= kOverheatStopC) {
+            g_overheat_detected = 1;
+            return;
+        }
+    }
+}
 
 struct JointLimits { float min, max; };
 static const std::array<JointLimits, 8> kArmLimits = {{
@@ -240,6 +271,14 @@ int main(int argc, char const* argv[]) {
     ScopeGuard guard{&loco_client, original_mode, original_mode != booster::robot::RobotMode::kWalking};
 
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
+
+    booster::robot::ChannelSubscriber<booster_interface::msg::FallDownState>
+        fall_sub(booster::robot::b1::kTopicFallDown, OnFallDown);
+    fall_sub.InitChannel();
+
+    booster::robot::ChannelSubscriber<booster_interface::msg::LowState>
+        lowstate_sub(booster::robot::b1::kTopicLowState, OnLowState);
+    lowstate_sub.InitChannel();
 
     booster::robot::ChannelPublisherPtr<booster_interface::msg::LowCmd> pub;
     pub.reset(new booster::robot::ChannelPublisher<booster_interface::msg::LowCmd>(
