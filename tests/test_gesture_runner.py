@@ -8,7 +8,12 @@ from gesture_runner import GestureRunner
 
 
 class _FakeFeedback:
-    """Stand-in for FeedbackController — starts safe, can be flipped unsafe."""
+    """Stand-in for FeedbackController — starts safe, can be flipped unsafe.
+
+    Mirrors the real class's behavior: stop() does NOT clear an existing
+    fault (matching FeedbackController.stop(), which only sets
+    self._running = False) — only clear_fault() does.
+    """
     def __init__(self):
         self.started = False
         self.stopped = False
@@ -26,6 +31,10 @@ class _FakeFeedback:
 
     def get_fault(self):
         return self._fault
+
+    def clear_fault(self):
+        self._safe = True
+        self._fault = ""
 
     def trip(self, fault: str):
         self._safe = False
@@ -74,3 +83,43 @@ async def test_watch_safety_does_nothing_while_safe():
     await asyncio.wait_for(task, timeout=1.0)
 
     assert emitted == []
+
+
+@pytest.mark.asyncio
+async def test_run_clears_stale_fault_from_previous_replay(tmp_path, monkeypatch):
+    """A fault from a prior run() must not carry over and immediately abort
+    the next run() — FeedbackController.stop() only sets _running = False,
+    it does not clear self._fault (matches the real class's actual behavior,
+    see gesture_joint/feedback_controller.py's stop()/clear_fault())."""
+    import gesture_runner as gr
+
+    # Point GESTURE_DIR at a real tmp dir so run()'s path.exists() check passes,
+    # and create the gesture file run() looks for.
+    monkeypatch.setattr(gr, "GESTURE_DIR", tmp_path)
+    (tmp_path / "g.json").write_text("{}")
+
+    class _FakeProc:
+        stdin = None
+        stdout = None
+        returncode = None
+        async def wait(self):
+            return 0
+        def send_signal(self, sig):
+            pass
+
+    async def _fake_exec(*args, **kwargs):
+        return _FakeProc()
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec)
+
+    runner = GestureRunner()
+    fake = _FakeFeedback()
+    runner._feedback = fake
+    fake.trip("overheat")  # simulate a fault left over from a prior replay
+
+    await runner.run("g.json")
+
+    assert fake.is_safe() is True, (
+        "run() must clear_fault() before start() so a stale fault from a "
+        "previous replay doesn't immediately trip _watch_safety() on a new, "
+        "otherwise-healthy run"
+    )

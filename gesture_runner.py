@@ -94,6 +94,11 @@ class GestureRunner:
 
         self._joint_task = asyncio.create_task(self._start_joint_subscriber())
 
+        # _feedback is a single long-lived instance reused across every run() —
+        # clear_fault() before start() so a fault from a previous replay (which
+        # stop() never clears) doesn't make _watch_safety() abort this new run
+        # immediately even though the robot is fine now.
+        self._feedback.clear_fault()
         self._feedback.start()
         self._safety_task = asyncio.create_task(self._watch_safety())
 
