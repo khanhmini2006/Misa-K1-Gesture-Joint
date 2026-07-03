@@ -324,8 +324,15 @@ int main(int argc, char const* argv[]) {
     int write_fail_count = 0;
 
     while (true) {
-        if (g_stop_requested) {
-            std::cout << "[INFO] Stop requested — ending playback early.\n";
+        if (g_stop_requested || g_fall_detected || g_overheat_detected) {
+            if (g_fall_detected) {
+                std::cout << "[SAFETY] Fall detected — aborting playback.\n";
+            } else if (g_overheat_detected) {
+                std::cout << "[SAFETY] Arm motor overheat (>= " << kOverheatStopC
+                           << "C) — aborting playback.\n";
+            } else {
+                std::cout << "[INFO] Stop requested — ending playback early.\n";
+            }
             break;
         }
         double elapsed = std::chrono::duration<double>(
@@ -382,7 +389,8 @@ int main(int argc, char const* argv[]) {
     const int kConvergeSteps = static_cast<int>(4.0f / kControlDt);
     bool converged = false;
     int converge_step = 0;
-    for (; converge_step < kConvergeSteps && !g_stop_requested; ++converge_step) {
+    for (; converge_step < kConvergeSteps && !g_stop_requested &&
+           !g_fall_detected && !g_overheat_detected; ++converge_step) {
         converged = true;
         for (int j = 0; j < 8; ++j) {
             if (std::abs(frames.back().angles[j] - current_angles[j]) > 1e-4f) {
@@ -409,13 +417,19 @@ int main(int argc, char const* argv[]) {
     }
 
     // Phase 3: smooth exit — weight→0 to release arm control
-    float exit_duration = g_stop_requested ? 0.5f : 2.0f;
+    bool safety_fault = g_fall_detected || g_overheat_detected;
+    float exit_duration = (g_stop_requested || safety_fault) ? 0.5f : 2.0f;
     std::cout << "[INFO] Phase 3: releasing arm control (" << exit_duration << "s)...\n";
     const int kExitSteps = static_cast<int>(exit_duration / kControlDt);
     const std::array<float, 8> kZeroDqExit = {};
+    // On a safety fault, ramp out from wherever the arm currently is
+    // (current_angles) rather than pulling it toward the trajectory's final
+    // pose — continuing motion toward frames.back() while falling or
+    // overheated is the opposite of what should happen.
+    const std::array<float, 8>& exit_target = safety_fault ? current_angles : frames.back().angles;
     for (int i = 0; i < kExitSteps; ++i) {
         float weight = 1.f - static_cast<float>(i) / kExitSteps;
-        PublishCmd(pub, msg, frames.back().angles, kZeroDqExit, kBaseKp[0], kBaseKd[0], weight);
+        PublishCmd(pub, msg, exit_target, kZeroDqExit, kBaseKp[0], kBaseKd[0], weight);
         std::this_thread::sleep_for(kSleep);
     }
 
