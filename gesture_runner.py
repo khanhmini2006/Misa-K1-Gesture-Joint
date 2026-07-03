@@ -8,6 +8,8 @@ import subprocess
 from pathlib import Path
 from typing import Callable, Optional
 
+from gesture_joint.feedback_controller import FeedbackController
+
 BINARY = Path("/home/booster/gesture_replay/build/gesture_replay")
 LIB_PATH = ("/home/booster/booster_robotics_sdk/lib/aarch64:"
             "/home/booster/booster_robotics_sdk/third_party/lib/aarch64")
@@ -43,6 +45,8 @@ class GestureRunner:
         self._on_message: Optional[Callable] = None  # async callback(dict)
         self._joint_task: Optional[asyncio.Task] = None
         self._last_error: Optional[str] = None
+        self._feedback = FeedbackController()
+        self._safety_task: Optional[asyncio.Task] = None
 
     @property
     def status(self) -> str:
@@ -90,6 +94,9 @@ class GestureRunner:
 
         self._joint_task = asyncio.create_task(self._start_joint_subscriber())
 
+        self._feedback.start()
+        self._safety_task = asyncio.create_task(self._watch_safety())
+
         # Auto-send Enter for "Press ENTER" prompts (after Phase 1 = 3s init)
         asyncio.create_task(self._auto_enter())
         # Stream stdout
@@ -136,9 +143,32 @@ class GestureRunner:
             await self._emit({"type": "error", "text": str(e)})
         finally:
             self._proc = None
+            self._feedback.stop()
             if self._joint_task:
                 self._joint_task.cancel()
                 self._joint_task = None
+            if self._safety_task:
+                self._safety_task.cancel()
+                self._safety_task = None
+
+    async def _watch_safety(self) -> None:
+        """Secondary safety monitor — polls FeedbackController.is_safe() while
+        a replay is running. This is a backup to the C++ replay binary's own
+        in-process fall/overheat check (which reacts within its 50Hz loop);
+        this Python-side check goes through SIGTERM to the subprocess, so it
+        is a full cycle slower and exists as a second independent guard plus
+        the mechanism that surfaces a human-readable fault on the Web UI.
+        """
+        try:
+            while self._status == "running":
+                await asyncio.sleep(0.5)
+                if not self._feedback.is_safe():
+                    fault = self._feedback.get_fault()
+                    await self._emit({"type": "error", "text": f"[SAFETY] {fault} — stopping."})
+                    await self.stop()
+                    break
+        except asyncio.CancelledError:
+            pass
 
     async def stop(self) -> None:
         if self._proc and self._status == "running":
@@ -148,9 +178,13 @@ class GestureRunner:
             except (ProcessLookupError, asyncio.TimeoutError):
                 if self._proc:
                     self._proc.kill()
+            self._feedback.stop()
             if self._joint_task:
                 self._joint_task.cancel()
                 self._joint_task = None
+            if self._safety_task:
+                self._safety_task.cancel()
+                self._safety_task = None
             self._status = "idle"
             self._active_file = None
             self._last_error = None
@@ -158,6 +192,7 @@ class GestureRunner:
             await self._emit({"type": "log", "text": "[STOPPED] Gesture stopped."})
         elif self._status != "idle":
             # Process already exited on its own — just clean up
+            self._feedback.stop()
             self._status = "idle"
             self._active_file = None
             self._last_error = None
