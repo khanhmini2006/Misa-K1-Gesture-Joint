@@ -1,4 +1,5 @@
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <csignal>
@@ -25,27 +26,31 @@ static void on_signal(int) { g_stop_requested = 1; }
 
 // Fall-down monitor — independent from the DDS write-failure check below,
 // which only catches network loss, not a physical fall.
-static volatile sig_atomic_t g_fall_detected = 0;
-void OnFallDown(const void* msg) {
+// std::atomic<bool> (not sig_atomic_t): these handlers run on a DDS callback
+// thread, not on main()'s thread or inside a signal handler, so this is
+// cross-thread communication — sig_atomic_t has no inter-thread visibility
+// or memory-ordering guarantee.
+static std::atomic<bool> g_fall_detected{false};
+static void OnFallDown(const void* msg) {
     auto* s = static_cast<const booster_interface::msg::FallDownState*>(msg);
     auto state = s->fall_down_state();
     if (state == booster_interface::msg::IS_FALLING ||
         state == booster_interface::msg::HAS_FALLEN) {
-        g_fall_detected = 1;
+        g_fall_detected = true;
     }
 }
 
 // Overheat monitor on the 8 arm joints (motor_state_parallel indices 2-9).
-static volatile sig_atomic_t g_overheat_detected = 0;
+static std::atomic<bool> g_overheat_detected{false};
 static const std::array<int, 8> kArmMotorIdx = {2, 3, 4, 5, 6, 7, 8, 9};
 static const float kOverheatStopC = 65.f;  // matches GESTURE_TEMP_STOP in rules/gesture-safety.md
-void OnLowState(const void* msg) {
+static void OnLowState(const void* msg) {
     auto* s = static_cast<const booster_interface::msg::LowState*>(msg);
     const auto& motors = s->motor_state_parallel();
     for (int idx : kArmMotorIdx) {
         if (idx < static_cast<int>(motors.size()) &&
             motors[idx].temperature() >= kOverheatStopC) {
-            g_overheat_detected = 1;
+            g_overheat_detected = true;
             return;
         }
     }
