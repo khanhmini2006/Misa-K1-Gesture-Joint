@@ -1,4 +1,5 @@
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <csignal>
@@ -7,11 +8,14 @@
 #include <thread>
 #include <vector>
 
+#include <booster/idl/b1/FallDownState.h>
 #include <booster/idl/b1/LowCmd.h>
+#include <booster/idl/b1/LowState.h>
 #include <booster/idl/b1/MotorCmd.h>
 #include <booster/robot/b1/b1_loco_client.hpp>
 #include <booster/robot/b1/b1_api_const.hpp>
 #include <booster/robot/channel/channel_publisher.hpp>
+#include <booster/robot/channel/channel_subscriber.hpp>
 #include <booster/third_party/nlohmann_json/json.hpp>
 
 using namespace booster::robot::b1;
@@ -19,6 +23,38 @@ using json = nlohmann::json;
 
 static volatile sig_atomic_t g_stop_requested = 0;
 static void on_signal(int) { g_stop_requested = 1; }
+
+// Fall-down monitor — independent from the DDS write-failure check below,
+// which only catches network loss, not a physical fall.
+// std::atomic<bool> (not sig_atomic_t): these handlers run on a DDS callback
+// thread, not on main()'s thread or inside a signal handler, so this is
+// cross-thread communication — sig_atomic_t has no inter-thread visibility
+// or memory-ordering guarantee.
+static std::atomic<bool> g_fall_detected{false};
+static void OnFallDown(const void* msg) {
+    auto* s = static_cast<const booster_interface::msg::FallDownState*>(msg);
+    auto state = s->fall_down_state();
+    if (state == booster_interface::msg::IS_FALLING ||
+        state == booster_interface::msg::HAS_FALLEN) {
+        g_fall_detected = true;
+    }
+}
+
+// Overheat monitor on the 8 arm joints (motor_state_parallel indices 2-9).
+static std::atomic<bool> g_overheat_detected{false};
+static const std::array<int, 8> kArmMotorIdx = {2, 3, 4, 5, 6, 7, 8, 9};
+static const float kOverheatStopC = 65.f;  // matches GESTURE_TEMP_STOP in rules/gesture-safety.md
+static void OnLowState(const void* msg) {
+    auto* s = static_cast<const booster_interface::msg::LowState*>(msg);
+    const auto& motors = s->motor_state_parallel();
+    for (int idx : kArmMotorIdx) {
+        if (idx < static_cast<int>(motors.size()) &&
+            motors[idx].temperature() >= kOverheatStopC) {
+            g_overheat_detected = true;
+            return;
+        }
+    }
+}
 
 struct JointLimits { float min, max; };
 static const std::array<JointLimits, 8> kArmLimits = {{
@@ -241,6 +277,14 @@ int main(int argc, char const* argv[]) {
 
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
+    booster::robot::ChannelSubscriber<booster_interface::msg::FallDownState>
+        fall_sub(booster::robot::b1::kTopicFallDown, OnFallDown);
+    fall_sub.InitChannel();
+
+    booster::robot::ChannelSubscriber<booster_interface::msg::LowState>
+        lowstate_sub(booster::robot::b1::kTopicLowState, OnLowState);
+    lowstate_sub.InitChannel();
+
     booster::robot::ChannelPublisherPtr<booster_interface::msg::LowCmd> pub;
     pub.reset(new booster::robot::ChannelPublisher<booster_interface::msg::LowCmd>(
         std::string(kTopicJointCtrl)));
@@ -280,8 +324,15 @@ int main(int argc, char const* argv[]) {
     int write_fail_count = 0;
 
     while (true) {
-        if (g_stop_requested) {
-            std::cout << "[INFO] Stop requested — ending playback early.\n";
+        if (g_stop_requested || g_fall_detected || g_overheat_detected) {
+            if (g_fall_detected) {
+                std::cout << "[SAFETY] Fall detected — aborting playback.\n";
+            } else if (g_overheat_detected) {
+                std::cout << "[SAFETY] Arm motor overheat (>= " << kOverheatStopC
+                           << "C) — aborting playback.\n";
+            } else {
+                std::cout << "[INFO] Stop requested — ending playback early.\n";
+            }
             break;
         }
         double elapsed = std::chrono::duration<double>(
@@ -338,7 +389,8 @@ int main(int argc, char const* argv[]) {
     const int kConvergeSteps = static_cast<int>(4.0f / kControlDt);
     bool converged = false;
     int converge_step = 0;
-    for (; converge_step < kConvergeSteps && !g_stop_requested; ++converge_step) {
+    for (; converge_step < kConvergeSteps && !g_stop_requested &&
+           !g_fall_detected && !g_overheat_detected; ++converge_step) {
         converged = true;
         for (int j = 0; j < 8; ++j) {
             if (std::abs(frames.back().angles[j] - current_angles[j]) > 1e-4f) {
@@ -358,20 +410,26 @@ int main(int argc, char const* argv[]) {
         PublishCmdAdaptive(pub, msg, cmd_angles, dq_ff, 1.f);
         std::this_thread::sleep_for(kSleep);
     }
-    if (!converged && !g_stop_requested) {
+    if (!converged && !g_stop_requested && !g_fall_detected && !g_overheat_detected) {
         std::cerr << "[WARN] Convergence to final pose incomplete after "
                    << converge_step * kControlDt << "s — Phase 3 will jump the "
                    << "remaining delta.\n";
     }
 
     // Phase 3: smooth exit — weight→0 to release arm control
-    float exit_duration = g_stop_requested ? 0.5f : 2.0f;
+    bool safety_fault = g_fall_detected || g_overheat_detected;
+    float exit_duration = (g_stop_requested || safety_fault) ? 0.5f : 2.0f;
     std::cout << "[INFO] Phase 3: releasing arm control (" << exit_duration << "s)...\n";
     const int kExitSteps = static_cast<int>(exit_duration / kControlDt);
     const std::array<float, 8> kZeroDqExit = {};
+    // On a safety fault, ramp out from wherever the arm currently is
+    // (current_angles) rather than pulling it toward the trajectory's final
+    // pose — continuing motion toward frames.back() while falling or
+    // overheated is the opposite of what should happen.
+    const std::array<float, 8>& exit_target = safety_fault ? current_angles : frames.back().angles;
     for (int i = 0; i < kExitSteps; ++i) {
         float weight = 1.f - static_cast<float>(i) / kExitSteps;
-        PublishCmd(pub, msg, frames.back().angles, kZeroDqExit, kBaseKp[0], kBaseKd[0], weight);
+        PublishCmd(pub, msg, exit_target, kZeroDqExit, kBaseKp[0], kBaseKd[0], weight);
         std::this_thread::sleep_for(kSleep);
     }
 
