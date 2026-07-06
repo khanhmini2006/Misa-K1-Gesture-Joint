@@ -1,5 +1,5 @@
 """Tests for FeedbackController (dry-run mode)."""
-import sys, numpy as np, pytest
+import sys
 sys.path.insert(0, '..')
 from gesture_joint.feedback_controller import (
     FeedbackController, FeedbackControllerDryRun, JointState,

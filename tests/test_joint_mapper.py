@@ -1,4 +1,4 @@
-import sys, pytest, math, os
+import sys, os
 import numpy as np
 sys.path.insert(0, '..')
 from gesture_joint.joint_mapper import JointMapper, JointAngles

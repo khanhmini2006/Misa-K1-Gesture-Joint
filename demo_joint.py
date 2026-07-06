@@ -21,8 +21,7 @@ from gesture_joint.joint_mapper import JointMapper, JointAngles
 from gesture_joint.one_euro_filter import MultiJointFilter
 from gesture_joint.arm_controller import JointController
 from gesture_joint.feedback_controller import (
-    FeedbackController, FeedbackControllerDryRun,
-    FAULT_NONE, FAULT_OVERHEAT, FAULT_FALL, FAULT_TORQUE,
+    FeedbackController, FeedbackControllerDryRun, FAULT_NONE,
 )
 from sim.joint_sim import angles_to_mujoco, XML_PATH
 from sim.input_source import InputSource

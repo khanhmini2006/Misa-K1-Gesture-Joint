@@ -119,6 +119,42 @@ Binary được thiết kế với RAII `ScopeGuard` nên trường hợp này h
 
 ---
 
+### 9. Log `[SAFETY] Fall detected` — binary tự dừng vì phát hiện ngã
+
+**Đây KHÔNG phải lỗi/crash** — là hành vi an toàn chủ đích. Binary subscribe trực tiếp `rt/fall_down` (DDS), tự phát hiện robot đang ngã (`fall_down_state` = IS_FALLING hoặc HAS_FALLEN) và dừng playback ngay trong vòng lặp 50Hz, không đợi bất kỳ process nào khác can thiệp.
+
+**Nhận biết:** log có dòng `[SAFETY] Fall detected — aborting playback.` Binary vẫn thoát với exit code 0 — Web UI có thể hiển thị "done" như bình thường, **không tự động báo đây là lỗi**. Luôn kiểm tra tab log, không chỉ nhìn trạng thái.
+
+**Xử lý:**
+1. Kiểm tra robot có thật sự ngã/mất thăng bằng không — đây là ưu tiên hàng đầu, không phải xử lý phần mềm.
+2. Sau khi robot ổn định lại (đứng vững, `fall_down_state` về IS_READY), có thể chạy lại gesture bình thường — không cần restart service hay build lại binary.
+3. Nếu log này xuất hiện mà robot **không** thật sự ngã (false positive), kiểm tra kết nối DDS tới `rt/fall_down` và báo lại cho đội phát triển — đây là dấu hiệu cảm biến hoặc topic có vấn đề, không phải hành vi mong đợi.
+
+---
+
+### 10. Log `[SAFETY] Arm motor overheat` — binary tự dừng vì tay quá nhiệt
+
+**Cũng là hành vi an toàn chủ đích**, không phải crash. Binary subscribe `rt/low_state`, kiểm tra nhiệt độ 8 motor tay (index 2-9) mỗi lần nhận state — nếu bất kỳ motor nào ≥ 65°C, dừng playback ngay.
+
+**Nhận biết:** log có dòng `[SAFETY] Arm motor overheat (>= 65C) — aborting playback.` Giống mục 9: exit code vẫn là 0, phải xem log để biết lý do thật.
+
+**Xử lý:**
+1. Để tay robot nghỉ, hạ nhiệt trước khi chạy gesture tiếp theo — không cố chạy lại ngay lập tức.
+2. Nếu tình trạng quá nhiệt lặp lại thường xuyên trong buổi demo ngắn, cân nhắc gesture đang chạy có đòi hỏi vận động liên tục quá mức không (kiểm tra `duration_s` và mật độ chuyển động trong file JSON).
+3. Ngưỡng 65°C khớp `rules/gesture-safety.md` (`GESTURE_TEMP_STOP`) — không tự ý nâng ngưỡng này khi vận hành.
+
+---
+
+### 11. Web UI báo "done" nhưng thực chất gesture bị dừng vì an toàn
+
+**Nguyên nhân:** cả mục 9 và mục 10 đều khiến binary thoát với exit code 0 (bình thường) — hiện tại chưa có exit code riêng cho trường hợp dừng vì an toàn, nên `gesture_runner.py` không phân biệt được "hoàn thành trọn vẹn" với "bị dừng giữa chừng vì ngã/quá nhiệt" chỉ qua status.
+
+**Cách phát hiện đúng:** so sánh thời gian chạy thực tế với `duration_s` trong file JSON đã upload — nếu gesture kết thúc sớm hơn đáng kể, hoặc tab log có dòng `[SAFETY]`, đó là dấu hiệu chắc chắn của mục 9/10, không phải hoàn thành bình thường.
+
+**Lớp giám sát phụ (`FeedbackController`) trên `gesture_runner.py`:** poll mỗi 0.5s, nếu phát hiện fault sẽ tự gửi lệnh dừng + emit message lỗi rõ ràng lên Web UI (`[SAFETY] fall_detected — stopping.`, `[SAFETY] overheat — stopping.`, hoặc `[SAFETY] torque_exceeded — stopping.`) — lớp này chậm hơn binary tự dừng khoảng nửa giây nhưng là nơi duy nhất hiển thị lý do rõ ràng trên UI thay vì chỉ có trong log thô.
+
+---
+
 ## Kiểm tra nhanh trước khi chạy demo
 
 Trước mỗi buổi demo, chạy checklist này trên robot:

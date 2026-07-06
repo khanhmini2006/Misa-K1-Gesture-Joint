@@ -1,10 +1,8 @@
 from __future__ import annotations
 import json
 from pathlib import Path
-from typing import List
 
 from fastapi import FastAPI, HTTPException, UploadFile, File, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from gesture_runner import GestureRunner, GESTURE_DIR, check_conflict

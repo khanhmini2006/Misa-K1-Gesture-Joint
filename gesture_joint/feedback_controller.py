@@ -14,7 +14,6 @@ Usage:
 """
 from __future__ import annotations
 import threading
-import yaml
 from dataclasses import dataclass, field
 
 import numpy as np

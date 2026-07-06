@@ -2,7 +2,7 @@
 
 Tài liệu dành cho kỹ thuật viên phòng lab. Yêu cầu: biết SSH cơ bản, quen với systemd, có quyền sudo trên robot.
 
-Mục tiêu: chạy và phát lại các file gesture JSON đã ghi sẵn lên tay robot Booster K1 (8 khớp upper body).
+Mục tiêu: chạy và phát lại các file gesture JSON (ghi từ camera hoặc import từ CSV có sẵn) lên tay robot Booster K1 (8 khớp upper body).
 
 ## Tổng quan hệ thống
 
@@ -22,6 +22,60 @@ Máy dev (bạn)                    Robot (misa-k1.local)
                                 │    *.json (file gesture)    │
                                 └─────────────────────────────┘
 ```
+
+## Mục lục
+
+| Phần | Nội dung |
+|------|----------|
+| [A](#a-deploy-toàn-bộ-hệ-thống-lên-robot) | Deploy toàn bộ hệ thống lên robot |
+| [B](#b-chạy-gesture-replay-qua-web-ui) | Chạy Gesture Replay qua Web UI |
+| [C](#c-chạy-gesture-replay-từ-command-line-trực-tiếp-trên-robot) | Chạy Gesture Replay từ command line |
+| [D](#d-chạy-live-gesture-imitation-từ-camera) | Chạy Live Gesture Imitation (từ camera) |
+| [E](#e-chạy-mujoco-simulation) | Chạy MuJoCo Simulation |
+| [F](#f-preview--convert-csv-joint-angle-có-sẵn) | Preview / convert CSV joint-angle có sẵn |
+| [G](#g-quản-lý-service-systemd) | Quản lý service systemd |
+| [H](#h-cấu-trúc-file-gesture-json) | Cấu trúc file gesture JSON |
+| [I](#i-development-chạy-trên-máy-dev) | Development (chạy trên máy dev) |
+
+## Quy trình nhanh: CSV → Robot thật
+
+Áp dụng khi đã có sẵn file CSV joint-angle (ví dụ output GMR retargeting) và muốn phát lên robot thật, không qua camera/MediaPipe.
+
+```bash
+cd /home/tdkhanh/Desktop/Booster/Misa-K1-Gesture-Joint
+
+# 1. Preview trong MuJoCo trước khi tin tưởng trajectory (khuyến nghị, không bắt buộc)
+python sim/joint_sim.py --csv /path/to/arms.csv
+
+# 2. Convert sang gesture JSON
+python csv_to_gesture.py --input /path/to/arms.csv --output recordings/arms.json
+
+# 3. Đưa file lên robot — chọn 1 trong 2 cách
+#    Cách A: kéo thả recordings/arms.json vào http://misa-k1.local:8081 (Web UI)
+#    Cách B: scp trực tiếp
+scp recordings/arms.json booster@misa-k1.local:/home/booster/gesture_json/
+```
+
+**Trước khi bấm Run — kiểm tra 3 điều kiện an toàn:**
+
+| # | Điều kiện | Cách kiểm tra |
+|---|-----------|---------------|
+| 1 | Robot đang ở mode `kWalking`, không phải `kDamping` | Binary tự từ chối chạy nếu `kDamping` |
+| 2 | Không có service `booster-gesture-joint` (live camera) đang active | Xung đột điều khiển tay sẽ bị chặn tự động |
+| 3 | Service `booster-gesture-ui` đang chạy (nếu dùng Web UI) | `ssh booster@misa-k1.local "systemctl is-active booster-gesture-ui"` |
+
+**Chạy replay:**
+- **Qua Web UI** (khuyến nghị): bấm **Run** cạnh file — ramp-in 1.5s, tự động gửi Enter sau 4s, không cần thao tác gì thêm. Bấm **Stop** để dừng khẩn cấp bất kỳ lúc nào.
+- **CLI trực tiếp trên robot** (khi cần debug không qua UI):
+  ```bash
+  ssh booster@misa-k1.local
+  cd /home/booster/gesture_replay/build
+  export LD_LIBRARY_PATH=/home/booster/booster_robotics_sdk/lib/aarch64:/home/booster/booster_robotics_sdk/third_party/lib/aarch64
+  ./gesture_replay 127.0.0.1 /home/booster/gesture_json/arms.json
+  ```
+  Binary in `Press ENTER to start playback...` — phải bấm Enter thủ công (khác Web UI tự động bấm hộ).
+
+**Lưu ý an toàn:** `gesture_replay.cpp` tự clamp góc theo `kArmLimits` hardcode riêng — không đọc `joint_limits.yaml`. Hai bộ giới hạn hiện khớp giá trị nhau nhưng không đồng bộ tự động; nếu một file bị sửa mà quên sửa file kia, trajectory preview mượt trong MuJoCo có thể không còn giống hệt lúc phát trên robot thật. Xem chi tiết đầy đủ ở [phần F](#f-preview--convert-csv-joint-angle-có-sẵn), [phần B](#b-chạy-gesture-replay-qua-web-ui) và [phần C](#c-chạy-gesture-replay-từ-command-line-trực-tiếp-trên-robot).
 
 ## A. Deploy toàn bộ hệ thống lên robot
 
@@ -108,11 +162,25 @@ export LD_LIBRARY_PATH=/home/booster/booster_robotics_sdk/lib/aarch64:/home/boos
 [INFO] UpperBodyCustomControl(true) ret=0
 [INFO] Phase 1: ramping arm control (1.5s)...   ← weight 0→0.5, giữ frame đầu
 [INFO] At start position. Press ENTER to start playback...  ← chờ xác nhận
-[INFO] Phase 2: playing gesture...               ← 50Hz interpolation + velocity
+[INFO] Phase 2: playing gesture...               ← 50Hz interpolation + velocity clamp
 [INFO] Playback done.
 [INFO] Phase 3: releasing arm control (2.0s)...  ← weight→0, trả quyền cho daemon
 [INFO] UpperBodyCustomControl(false) — arm control returned to daemon.
 ```
+
+Nếu robot ngã hoặc tay quá nóng giữa lúc phát, Phase 2 dừng sớm với log khác:
+
+```
+[SAFETY] Fall detected — aborting playback.
+```
+hoặc
+```
+[SAFETY] Arm motor overheat (>= 65C) — aborting playback.
+```
+
+Khi gặp 1 trong 2 dòng trên: binary bỏ qua bước hội tụ về frame cuối, ramp-out nhanh (0.5s thay vì 2.0s bình thường) **từ đúng vị trí tay đang đứng**, không kéo tay thêm về phía trajectory. Đây là hành vi an toàn chủ đích, không phải lỗi — xem thêm [mục 9-10 trong troubleshooting.md](troubleshooting.md#9-log-safety-fall-detected-binary-tự-dừng-vì-phát-hiện-ngã).
+
+**Lưu ý khi đọc kết quả qua Web UI:** binary vẫn thoát với exit code 0 sau một lần dừng an toàn — Web UI có thể hiển thị trạng thái "done" dù thực chất tay vừa dừng vì ngã/quá nhiệt. Luôn kiểm tra tab log (dòng `[SAFETY]`) chứ không chỉ nhìn trạng thái, đặc biệt sau bất kỳ lần chạy nào kết thúc bất thường sớm hơn thời lượng gesture ghi trong file JSON.
 
 ### Các phase chi tiết
 
@@ -120,13 +188,16 @@ export LD_LIBRARY_PATH=/home/booster/booster_robotics_sdk/lib/aarch64:/home/boos
 |-------|-----------|--------|-------|
 | 1. Ramp-in | 1.5s | 0 → 0.5 | Từ từ chiếm quyền điều khiển tay, giữ nguyên vị trí frame đầu |
 | — Chờ Enter | vô hạn | 0.5 | Đợi kỹ thuật viên xác nhận trước khi phát |
-| 2. Playback | = duration gesture | 1.0 | Phát 50Hz: nội suy tuyến tính + feedforward velocity |
-| 3. Ramp-out | 2s (0.5s nếu bấm Stop) | → 0 | Từ từ trả quyền điều khiển về daemon |
+| 2. Playback | = duration gesture | 1.0 | Phát 50Hz: nội suy tuyến tính + feedforward velocity, mỗi bước clamp theo velocity limit (shoulder 1.5 rad/s, elbow 2.0 rad/s). Tự dừng sớm nếu phát hiện ngã hoặc tay quá 65°C — xem log `[SAFETY]` ở trên |
+| — Converge | tối đa 4.0s (thường bỏ qua) | 1.0 | Nếu Phase 2 thoát sớm khi vị trí còn lag mục tiêu, tiếp tục clamp-step tới khi hội tụ về frame cuối trước khi ramp-out — tránh giật đột ngột. **Bị bỏ qua hoàn toàn** khi Phase 2 dừng vì `[SAFETY]` (ngã/quá nhiệt) — không kéo tay thêm về phía trajectory trong tình huống đó |
+| 3. Ramp-out | 2s (0.5s nếu bấm Stop hoặc `[SAFETY]`) | → 0 | Trả quyền điều khiển về daemon. Bình thường ramp về vị trí frame cuối; nếu dừng vì `[SAFETY]` thì ramp ngay từ vị trí tay hiện tại, không phải frame cuối |
 
 ### Dừng khẩn cấp
 
 - Bấm **Ctrl+C** tại terminal → binary nhận SIGINT, chạy Phase 3 rút gọn (0.5s)
 - ScopeGuard RAII luôn chạy: `UpperBodyCustomControl(false)` + khôi phục mode cũ
+- Tự động (không cần thao tác gì): phát hiện ngã (`rt/fall_down`) hoặc tay quá 65°C (`rt/low_state`) — binary tự dừng theo đúng cơ chế trên
+- Lớp giám sát phụ trên `gesture_runner.py` (`FeedbackController`, poll mỗi 0.5s) độc lập gửi SIGTERM nếu phát hiện fault — chậm hơn 1 nhịp so với binary tự dừng, nhưng là lớp dự phòng thứ 2 và là nguồn duy nhất hiển thị lý do dừng lên Web UI (message `{"type": "error", "text": "[SAFETY] <fall_detected|overheat|torque_exceeded> — stopping."}`)
 
 ## D. Chạy Live Gesture Imitation (từ camera)
 
@@ -164,16 +235,63 @@ Phím tắt trong demo:
 ```bash
 cd /home/tdkhanh/Desktop/Booster/Misa-K1-Gesture-Joint
 
-# Demo với webcam + robot ảo
+# Demo với chuyển động giả lập (không cần webcam)
 python sim/joint_sim.py --demo
 
-# Chạy với video file
+# Chạy với video file qua MediaPipe
 python sim/joint_sim.py --input video.mp4
 ```
 
 Yêu cầu: file `../../booster_assets/robots/K1/K1_22dof.xml` tồn tại.
 
-## F. Quản lý service systemd
+## F. Preview / convert CSV joint-angle có sẵn
+
+Dùng khi đã có trajectory 8-joint tính sẵn từ pipeline khác (ví dụ GMR retargeting) và muốn kiểm tra rồi phát lên robot — **không cần camera, không qua MediaPipe**.
+
+### F.1 Định dạng CSV đầu vào
+
+Header row bắt buộc đủ 9 cột (thứ tự tùy ý, thừa cột khác không sao):
+
+```
+t,l_shoulder_pitch,l_shoulder_roll,l_elbow_pitch,l_elbow_yaw,r_shoulder_pitch,r_shoulder_roll,r_elbow_pitch,r_elbow_yaw
+```
+
+- `t`: giây, phải tăng dần strictly theo từng dòng
+- 8 cột góc: radian
+- Giá trị NaN/Inf hoặc `t` không tăng dần → báo lỗi ngay, không xử lý ngầm
+- Giá trị vượt giới hạn tự động clip về `urdf_min`/`urdf_max` (không dùng `safe_min`/`safe_max` — giới hạn đó chỉ để lọc nhiễu camera live, sẽ làm méo trajectory offline vốn đã mượt)
+
+### F.2 Preview trong MuJoCo trước khi tin tưởng
+
+```bash
+python sim/joint_sim.py --csv path/to/arms.csv
+```
+
+Phát theo wall-clock đúng cột `t` trong file — tốc độ hiển thị khớp đúng tốc độ nguồn, không resample.
+
+### F.3 Export sang gesture JSON để replay lên robot thật
+
+```bash
+python csv_to_gesture.py --input path/to/arms.csv --output recordings/arms.json
+```
+
+- `--output` có thể bỏ qua, mặc định ghi vào `recordings/<tên_file_input>.json` (thư mục `recordings/` cạnh `csv_to_gesture.py`, tự tạo nếu chưa có)
+- Ghi đè im lặng nếu file output đã tồn tại
+- In ra số frame + duration khi xong
+
+### F.4 Replay lên robot — dùng lại đường có sẵn, không có gì mới
+
+```bash
+# Cách 1: kéo thả recordings/arms.json vào Web UI (xem phần B)
+# Cách 2: copy thủ công rồi chạy CLI (xem phần C)
+scp recordings/arms.json booster@misa-k1.local:/home/booster/gesture_json/
+```
+
+**Lưu ý quan trọng:** `gesture_replay.cpp` tự clamp lại theo `kArmLimits` hardcode riêng của nó khi load file — không đọc `joint_limits.yaml`. Hai bộ giới hạn hiện khớp nhau về giá trị, nhưng không đồng bộ tự động — nếu sau này ai đó sửa `joint_limits.yaml` mà quên sửa `kArmLimits` trong `gesture_replay.cpp`, trajectory preview mượt trong MuJoCo có thể không còn giống hệt khi phát trên robot thật cho từng khớp.
+
+Tham khảo thêm: `gesture_joint/csv_loader.py`, `docs/superpowers/specs/2026-07-01-csv-arm-input-design.md`.
+
+## G. Quản lý service systemd
 
 ```bash
 # Kiểm tra trạng thái
@@ -196,7 +314,7 @@ Service config: `/etc/systemd/system/booster-gesture-ui.service`
 - Auto-restart sau 5s nếu crash
 - Source ROS2 environment trước khi chạy `main.py`
 
-## G. Cấu trúc file gesture JSON
+## H. Cấu trúc file gesture JSON
 
 File JSON hợp lệ để replay phải có format:
 
@@ -226,9 +344,11 @@ File JSON hợp lệ để replay phải có format:
 }
 ```
 
+`fps` = `frame_count / duration_s` (làm tròn), tính tự động khi export — không phải giá trị nhập tay.
+
 File lưu tại: `/home/booster/gesture_json/` (ghi đè bằng biến môi trường `GESTURE_DIR`).
 
-## H. Development (chạy trên máy dev)
+## I. Development (chạy trên máy dev)
 
 ### Frontend dev server (hot reload)
 

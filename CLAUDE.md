@@ -97,7 +97,6 @@ Service definition in `booster-gesture-ui.service` — runs as user `booster`, s
 
 ```
 Camera → AsyncPoseEstimator (MediaPipe LIVE_STREAM)
-       → TemporalLandmarkSmoother (EMA, heavier smoothing on Z/depth than X/Y)
        → JointMapper (geometric decomposition → 8 joint angles)
        → OneEuroFilter / MultiJointFilter (per-joint noise filter)
        → FeedbackController (safety monitor: temp, torque, fall)
@@ -105,9 +104,9 @@ Camera → AsyncPoseEstimator (MediaPipe LIVE_STREAM)
        → recording_export → JSON gesture file
 ```
 
-**Two joint mapper implementations exist — only one is actually wired in:**
+**One joint mapper is wired in:**
 - `joint_mapper.py` (`JointMapper`) — geometric atan2 decomposition. This is what every real entry point uses: `demo_joint.py`, `demo_launcher.py`, `sim/joint_sim.py`, and all tests.
-- `ik_joint_mapper.py` (`IKJointMapper`) — ikpy-based IK solver for shoulder joints, elbow still geometric. Exported from `gesture_joint/__init__.py` and described there as the pipeline default, but **no script actually imports or runs it**. Treat `__init__.py`'s docstring pipeline description as aspirational, not current behavior.
+- `ik_joint_mapper.py` (`IKJointMapper`) was removed — never used outside its own file (confirmed: zero constructor calls anywhere in the repo).
 
 Configs live in `gesture_joint/configs/`:
 - `joint_limits.yaml` — safe/urdf limits, SDK indices, control Hz, tracking params
