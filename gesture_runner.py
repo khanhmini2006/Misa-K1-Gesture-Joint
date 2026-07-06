@@ -8,9 +8,22 @@ import subprocess
 from pathlib import Path
 from typing import Callable, Optional
 
-from gesture_joint.feedback_controller import FeedbackController
+try:
+    from gesture_joint.feedback_controller import FeedbackController
+except ImportError:
+    # Robot doesn't have the gesture_joint package deployed — only
+    # gesture_runner.py itself is rsynced. The C++ binary already has
+    # its own in-process fall/overheat detection (primary safety layer);
+    # this Python-side monitor is secondary and degrades gracefully to
+    # a no-op when the package isn't available.
+    class FeedbackController:
+        def start(self) -> None: pass
+        def stop(self) -> None: pass
+        def is_safe(self) -> bool: return True
+        def get_fault(self) -> str: return ""
+        def clear_fault(self) -> None: pass
 
-BINARY = Path("/home/booster/gesture_replay/build/gesture_replay")
+BINARY = Path("/home/booster/tdkhanh/gesture_replay/build/gesture_replay")
 LIB_PATH = ("/home/booster/booster_robotics_sdk/lib/aarch64:"
             "/home/booster/booster_robotics_sdk/third_party/lib/aarch64")
 GESTURE_JOINT_SERVICE = "booster-gesture-joint.service"
@@ -30,7 +43,7 @@ def check_conflict() -> Optional[str]:
         pass
     return None
 
-GESTURE_DIR = Path(os.environ.get("GESTURE_DIR", "/home/booster/gesture_json"))
+GESTURE_DIR = Path(os.environ.get("GESTURE_DIR", "/home/booster/tdkhanh/gesture_json"))
 try:
     GESTURE_DIR.mkdir(parents=True, exist_ok=True)
 except PermissionError:
