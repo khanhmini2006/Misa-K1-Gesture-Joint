@@ -24,12 +24,6 @@ using json = nlohmann::json;
 static volatile sig_atomic_t g_stop_requested = 0;
 static void on_signal(int) { g_stop_requested = 1; }
 
-// Fall-down monitor — independent from the DDS write-failure check below,
-// which only catches network loss, not a physical fall.
-// std::atomic<bool> (not sig_atomic_t): these handlers run on a DDS callback
-// thread, not on main()'s thread or inside a signal handler, so this is
-// cross-thread communication — sig_atomic_t has no inter-thread visibility
-// or memory-ordering guarantee.
 static std::atomic<bool> g_fall_detected{false};
 static void OnFallDown(const void* msg) {
     auto* s = static_cast<const booster_interface::msg::FallDownState*>(msg);
@@ -40,10 +34,11 @@ static void OnFallDown(const void* msg) {
     }
 }
 
-// Overheat monitor on the 8 arm joints (motor_state_parallel indices 2-9).
 static std::atomic<bool> g_overheat_detected{false};
 static const std::array<int, 8> kArmMotorIdx = {2, 3, 4, 5, 6, 7, 8, 9};
-static const float kOverheatStopC = 65.f;  // matches GESTURE_TEMP_STOP in rules/gesture-safety.md
+static const float kOverheatStopC = 65.f;
+static std::array<float, 8> g_current_angles{};
+static std::atomic<bool> g_angles_valid{false};
 static void OnLowState(const void* msg) {
     auto* s = static_cast<const booster_interface::msg::LowState*>(msg);
     const auto& motors = s->motor_state_parallel();
@@ -54,6 +49,13 @@ static void OnLowState(const void* msg) {
             return;
         }
     }
+    for (int i = 0; i < 8; ++i) {
+        int idx = kArmMotorIdx[i];
+        if (idx < static_cast<int>(motors.size())) {
+            g_current_angles[i] = motors[idx].q();
+        }
+    }
+    g_angles_valid = true;
 }
 
 struct JointLimits { float min, max; };
@@ -114,24 +116,15 @@ std::array<float, 8> Interpolate(const GestureFrame& a, const GestureFrame& b, d
     return result;
 }
 
-// Per-joint base PD gains — tuned for K1 arm inertia differences
-// Higher kp for shoulder (heavier), lower for elbow (lighter)
 static const std::array<float, 8> kBaseKp = {{
-    60.f,  // l_shoulder_pitch — highest inertia
-    50.f,  // l_shoulder_roll
-    35.f,  // l_elbow_pitch  — medium
-    30.f,  // l_elbow_yaw    — lowest
-    60.f,  // r_shoulder_pitch
-    50.f,  // r_shoulder_roll
-    35.f,  // r_elbow_pitch
-    30.f,  // r_elbow_yaw
+    60.f, 50.f, 35.f, 30.f,
+    60.f, 50.f, 35.f, 30.f,
 }};
 static const std::array<float, 8> kBaseKd = {{
-    5.f, 4.f, 3.f, 2.f,  // left arm
-    5.f, 4.f, 3.f, 2.f,  // right arm
+    5.f, 4.f, 3.f, 2.f,
+    5.f, 4.f, 3.f, 2.f,
 }};
 
-// Velocity-adaptive PD: lower kp + higher kd at high speed → less overshoot, more damping
 inline float AdaptiveKp(int joint, float abs_vel) {
     return std::clamp(kBaseKp[joint] / (1.f + 2.f * abs_vel), 8.f, 150.f);
 }
@@ -139,19 +132,28 @@ inline float AdaptiveKd(int joint, float abs_vel) {
     return std::clamp(kBaseKd[joint] * (1.f + 1.f * abs_vel), 1.f, 30.f);
 }
 
-// Per-joint velocity limits (gesture-safety.md): shoulder 1.5, elbow 2.0 rad/s
+// Cubic smoothstep: w(0)=0, w(1)=1, w'(0)=0, w'(1)=0
+inline float CubicSmoothStep(float s) {
+    return 3.f * s * s - 2.f * s * s * s;
+}
+
+void SaveSnapshot(const char* path, const std::array<float, 8>& angles) {
+    std::ofstream f(path, std::ios::binary);
+    f.write(reinterpret_cast<const char*>(angles.data()), 8 * sizeof(float));
+}
+
+std::array<float, 8> LoadSnapshot(const char* path) {
+    std::array<float, 8> a{};
+    std::ifstream f(path, std::ios::binary);
+    if (f) f.read(reinterpret_cast<char*>(a.data()), 8 * sizeof(float));
+    return a;
+}
+
 static const std::array<float, 8> kMaxJointVelocity = {{
-    1.5f,  // l_shoulder_pitch
-    1.5f,  // l_shoulder_roll
-    2.0f,  // l_elbow_pitch
-    2.0f,  // l_elbow_yaw
-    1.5f,  // r_shoulder_pitch
-    1.5f,  // r_shoulder_roll
-    2.0f,  // r_elbow_pitch
-    2.0f,  // r_elbow_yaw
+    1.5f, 1.5f, 2.0f, 2.0f,
+    1.5f, 1.5f, 2.0f, 2.0f,
 }};
 
-// Clamp target position delta to per-joint velocity limit each 20ms step
 inline std::array<float, 8> ClampVelocity(
     const std::array<float, 8>& target,
     std::array<float, 8>& current,
@@ -206,20 +208,135 @@ bool PublishCmdAdaptive(
     return pub->Write(&msg);
 }
 
+// ─── Phase helpers ────────────────────────────────────────────────
+static const float kControlDt = 0.02f;
+static const auto kSleep = std::chrono::milliseconds(20);
+static const std::array<float, 8> kZeroDq = {};
+
+bool RunPhase1(
+    booster::robot::ChannelPublisherPtr<booster_interface::msg::LowCmd>& pub,
+    booster_interface::msg::LowCmd& msg,
+    const std::array<float, 8>& start_angles,
+    const std::array<float, 8>& target_angles)
+{
+    const int kSteps = static_cast<int>(1.5f / kControlDt);
+    for (int i = 0; i < kSteps && !g_stop_requested; ++i) {
+        float s = static_cast<float>(i) / kSteps;
+        float w_pos = CubicSmoothStep(s);
+        float weight = s * 0.5f;
+        std::array<float, 8> cmd;
+        for (int j = 0; j < 8; ++j) {
+            cmd[j] = start_angles[j] + w_pos * (target_angles[j] - start_angles[j]);
+        }
+        PublishCmd(pub, msg, cmd, kZeroDq, kBaseKp[0], kBaseKd[0], weight);
+        std::this_thread::sleep_for(kSleep);
+    }
+    return !g_stop_requested;
+}
+
+bool RunPhase2(
+    booster::robot::ChannelPublisherPtr<booster_interface::msg::LowCmd>& pub,
+    booster_interface::msg::LowCmd& msg,
+    const std::vector<GestureFrame>& frames,
+    std::array<float, 8>& current_angles)
+{
+    std::cout << "[INFO] Phase 2: playing gesture...\n";
+    const auto playback_start = std::chrono::steady_clock::now();
+    size_t fi = 0;
+    int write_fail_count = 0;
+
+    while (true) {
+        if (g_stop_requested || g_fall_detected || g_overheat_detected) {
+            if (g_fall_detected) {
+                std::cout << "[SAFETY] Fall detected — aborting playback.\n";
+            } else if (g_overheat_detected) {
+                std::cout << "[SAFETY] Arm motor overheat (>= " << kOverheatStopC
+                           << "C) — aborting playback.\n";
+            } else {
+                std::cout << "[INFO] Stop requested — ending playback early.\n";
+            }
+            break;
+        }
+        double elapsed = std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - playback_start).count();
+
+        if (elapsed >= frames.back().t) break;
+
+        while (fi + 1 < frames.size() - 1 && frames[fi + 1].t <= elapsed) {
+            ++fi;
+        }
+
+        std::array<float, 8> target_angles;
+        if (fi + 1 < frames.size()) {
+            target_angles = Interpolate(frames[fi], frames[fi + 1], elapsed);
+        } else {
+            target_angles = frames.back().angles;
+        }
+
+        std::array<float, 8> prev_angles = current_angles;
+        std::array<float, 8> cmd_angles = ClampVelocity(target_angles, current_angles, kControlDt);
+
+        std::array<float, 8> dq_ff;
+        for (int j = 0; j < 8; ++j) {
+            dq_ff[j] = (cmd_angles[j] - prev_angles[j]) / kControlDt;
+        }
+
+        bool ok = PublishCmdAdaptive(pub, msg, cmd_angles, dq_ff, 1.f);
+        if (!ok) {
+            if (++write_fail_count >= 5) {
+                std::cerr << "[ERROR] DDS write failed " << write_fail_count
+                          << " times — aborting.\n";
+                break;
+            }
+        } else {
+            write_fail_count = 0;
+        }
+        std::this_thread::sleep_for(kSleep);
+    }
+    std::cout << "[INFO] Playback done.\n";
+    return !g_stop_requested && !g_fall_detected && !g_overheat_detected;
+}
+
+void RunPhase3(
+    booster::robot::ChannelPublisherPtr<booster_interface::msg::LowCmd>& pub,
+    booster_interface::msg::LowCmd& msg,
+    const std::array<float, 8>& exit_start,
+    const std::array<float, 8>& exit_target,
+    float exit_duration,
+    bool use_cubic)
+{
+    std::cout << "[INFO] Phase 3: releasing arm control (" << exit_duration << "s)...\n";
+    const int kSteps = static_cast<int>(exit_duration / kControlDt);
+    for (int i = 0; i < kSteps; ++i) {
+        float s = static_cast<float>(i) / kSteps;
+        if (use_cubic) {
+            float w_pos = CubicSmoothStep(s);
+            float weight = 1.f - CubicSmoothStep(s);
+            std::array<float, 8> cmd;
+            for (int j = 0; j < 8; ++j) {
+                cmd[j] = exit_start[j] + w_pos * (exit_target[j] - exit_start[j]);
+            }
+            PublishCmd(pub, msg, cmd, kZeroDq, kBaseKp[0], kBaseKd[0], weight);
+        } else {
+            float weight = 1.f - static_cast<float>(i) / kSteps;
+            PublishCmd(pub, msg, exit_target, kZeroDq, kBaseKp[0], kBaseKd[0], weight);
+        }
+        std::this_thread::sleep_for(kSleep);
+    }
+}
+
 int main(int argc, char const* argv[]) {
-    if (argc < 3) {
-        std::cout << "Usage: " << argv[0] << " <networkInterface> <gesture.json>\n";
+    if (argc < 2) {
+        std::cout << "Usage: " << argv[0] << " <networkInterface>\n"
+                  << "  Daemon mode — reads commands from stdin:\n"
+                  << "    play <gesture.json>\n"
+                  << "    home\n"
+                  << "    stop\n";
         return -1;
     }
 
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
-
-    std::vector<GestureFrame> frames = LoadGesture(argv[2]);
-    if (frames.empty()) {
-        std::cerr << "[ERROR] No frames loaded\n";
-        return -1;
-    }
 
     booster::robot::ChannelFactory::Instance()->Init(0, argv[1]);
 
@@ -227,7 +344,6 @@ int main(int argc, char const* argv[]) {
     loco_client.Init();
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
-    // Save original mode for restore on exit
     booster::robot::b1::GetModeResponse mode_resp;
     int32_t get_ret = loco_client.GetMode(mode_resp);
     if (get_ret != 0) {
@@ -259,7 +375,6 @@ int main(int argc, char const* argv[]) {
         return -1;
     }
 
-    // RAII guard: always disable custom control and restore mode on scope exit
     struct ScopeGuard {
         booster::robot::b1::B1LocoClient* client;
         booster::robot::RobotMode orig_mode;
@@ -295,147 +410,83 @@ int main(int argc, char const* argv[]) {
         msg.motor_cmd().push_back(booster_interface::msg::MotorCmd{});
     }
 
-    const float kControlDt = 0.02f;
-    const auto kSleep = std::chrono::milliseconds(20);
-
-    // Phase 1: hold first frame position, ramp weight 0→0.5 over 1.5s
-    // Use base kp/kd — velocity is zero so adaptive gains = base
-    std::cout << "[INFO] Phase 1: ramping arm control (1.5s)...\n";
-    const int kInitSteps = static_cast<int>(1.5f / kControlDt);
-    const std::array<float, 8> kZeroDq = {};
-    for (int i = 0; i < kInitSteps && !g_stop_requested; ++i) {
-        float weight = std::min(static_cast<float>(i) / kInitSteps * 0.5f, 0.5f);
-        PublishCmd(pub, msg, frames[0].angles, kZeroDq, kBaseKp[0], kBaseKd[0], weight);
+    // Wait for first valid joint reading
+    std::cout << "[INFO] Waiting for joint state reading...\n";
+    while (!g_angles_valid && !g_stop_requested) {
         std::this_thread::sleep_for(kSleep);
     }
+    if (g_stop_requested) return 0;
 
-    if (!g_stop_requested) {
-        std::cout << "[INFO] At start position. Press ENTER to start playback...\n";
-        std::cin.get();
-    }
+    std::array<float, 8> theta_home = g_current_angles;
+    SaveSnapshot("/tmp/gesture_home.bin", theta_home);
+    std::cout << "[INFO] theta_home snapshot: l_sh_p=" << theta_home[0]
+              << " l_sh_r=" << theta_home[1]
+              << " l_el_p=" << theta_home[2]
+              << " l_el_y=" << theta_home[3] << "\n";
 
-    // Phase 2: playback with interpolation + feedforward velocity
-    std::cout << "[INFO] Phase 2: playing gesture...\n";
-    const auto playback_start = std::chrono::steady_clock::now();
-    size_t fi = 0;
+    // Snap to theta_home with weight ramp — hold firmware position
+    RunPhase1(pub, msg, theta_home, theta_home);
 
-    // Track current commanded position for per-step velocity clamping
-    std::array<float, 8> current_angles = frames[0].angles;
-    int write_fail_count = 0;
+    std::cout << "[READY]" << std::endl;
 
-    while (true) {
-        if (g_stop_requested || g_fall_detected || g_overheat_detected) {
-            if (g_fall_detected) {
-                std::cout << "[SAFETY] Fall detected — aborting playback.\n";
-            } else if (g_overheat_detected) {
-                std::cout << "[SAFETY] Arm motor overheat (>= " << kOverheatStopC
-                           << "C) — aborting playback.\n";
-            } else {
-                std::cout << "[INFO] Stop requested — ending playback early.\n";
+    // Daemon command loop
+    std::string line;
+    while (!g_stop_requested && std::getline(std::cin, line)) {
+        if (line.rfind("play ", 0) == 0) {
+            std::string gesture_path = line.substr(5);
+
+            std::vector<GestureFrame> frames;
+            try {
+                frames = LoadGesture(gesture_path);
+            } catch (const std::exception& e) {
+                std::cout << "[ERROR] Load failed: " << e.what() << std::endl;
+                continue;
             }
+            if (frames.empty()) {
+                std::cout << "[ERROR] No frames loaded" << std::endl;
+                continue;
+            }
+
+            // Snap current arm position before Phase 1
+            while (!g_angles_valid) std::this_thread::sleep_for(kSleep);
+            std::array<float, 8> start_angles = g_current_angles;
+
+            std::cout << "[INFO] Phase 1: cubic spline to start pose (1.5s)...\n";
+            if (!RunPhase1(pub, msg, start_angles, frames[0].angles)) {
+                // Stop requested during Phase 1 — safety ramp from current pos
+                RunPhase3(pub, msg, g_current_angles, g_current_angles, 0.5f, false);
+                std::cout << "[DONE]" << std::endl;
+                continue;
+            }
+
+            // Phase 2
+            std::array<float, 8> current_angles = frames[0].angles;
+            bool clean = RunPhase2(pub, msg, frames, current_angles);
+
+            // Phase 3
+            bool safety_fault = g_fall_detected || g_overheat_detected;
+            if (safety_fault) {
+                RunPhase3(pub, msg, current_angles, current_angles, 0.5f, false);
+            } else if (g_stop_requested) {
+                RunPhase3(pub, msg, current_angles, current_angles, 0.5f, false);
+            } else {
+                RunPhase3(pub, msg, current_angles, theta_home, 1.5f, true);
+            }
+            std::cout << "[DONE]" << std::endl;
+
+        } else if (line == "home") {
+            std::array<float, 8> cur = g_current_angles;
+            std::cout << "[INFO] Home: cubic spline to theta_home (1.5s)...\n";
+            RunPhase3(pub, msg, cur, theta_home, 1.5f, true);
+            std::cout << "[HOME]" << std::endl;
+
+        } else if (line == "stop") {
+            std::cout << "[INFO] Stop command received.\n";
             break;
         }
-        double elapsed = std::chrono::duration<double>(
-            std::chrono::steady_clock::now() - playback_start).count();
-
-        if (elapsed >= frames.back().t) break;
-
-        while (fi + 1 < frames.size() - 1 && frames[fi + 1].t <= elapsed) {
-            ++fi;
-        }
-
-        std::array<float, 8> target_angles;
-        if (fi + 1 < frames.size()) {
-            target_angles = Interpolate(frames[fi], frames[fi + 1], elapsed);
-        } else {
-            target_angles = frames.back().angles;
-        }
-
-        // ClampVelocity mutates current_angles to match its return value, so the
-        // pre-call value must be snapshotted here — diffing against current_angles
-        // after the call would always yield zero.
-        std::array<float, 8> prev_angles = current_angles;
-        std::array<float, 8> cmd_angles = ClampVelocity(target_angles, current_angles, kControlDt);
-
-        // Compute dq_ff from clamped delta (not raw frame velocity) so feedforward
-        // matches the actually-commanded motion — avoids PD mismatch at firmware level
-        std::array<float, 8> dq_ff;
-        for (int j = 0; j < 8; ++j) {
-            dq_ff[j] = (cmd_angles[j] - prev_angles[j]) / kControlDt;
-        }
-
-        bool ok = PublishCmdAdaptive(pub, msg, cmd_angles, dq_ff, 1.f);
-        if (!ok) {
-            if (++write_fail_count >= 5) {
-                std::cerr << "[ERROR] DDS write failed " << write_fail_count
-                          << " times — aborting.\n";
-                break;
-            }
-        } else {
-            write_fail_count = 0;
-        }
-        std::this_thread::sleep_for(kSleep);
-    }
-    std::cout << "[INFO] Playback done.\n";
-
-    // Converge current_angles to the trajectory's final position under velocity
-    // clamp before ramp-out. Phase 2's exit check runs before that iteration's
-    // clamp/publish, so current_angles can still lag frames.back().angles when
-    // the loop exits — without this step, Phase 3 would command
-    // frames.back().angles directly at full weight, producing exactly the
-    // sudden jump ClampVelocity exists to prevent.
-    // Cap sized to the worst-case single-joint traversal at its own velocity
-    // limit across the full URDF range (~3.0s for shoulder_pitch), plus margin.
-    const int kConvergeSteps = static_cast<int>(4.0f / kControlDt);
-    bool converged = false;
-    int converge_step = 0;
-    for (; converge_step < kConvergeSteps && !g_stop_requested &&
-           !g_fall_detected && !g_overheat_detected; ++converge_step) {
-        converged = true;
-        for (int j = 0; j < 8; ++j) {
-            if (std::abs(frames.back().angles[j] - current_angles[j]) > 1e-4f) {
-                converged = false;
-                break;
-            }
-        }
-        if (converged) break;
-
-        std::array<float, 8> prev_angles = current_angles;
-        std::array<float, 8> cmd_angles =
-            ClampVelocity(frames.back().angles, current_angles, kControlDt);
-        std::array<float, 8> dq_ff;
-        for (int j = 0; j < 8; ++j) {
-            dq_ff[j] = (cmd_angles[j] - prev_angles[j]) / kControlDt;
-        }
-        PublishCmdAdaptive(pub, msg, cmd_angles, dq_ff, 1.f);
-        std::this_thread::sleep_for(kSleep);
-    }
-    if (!converged && !g_stop_requested && !g_fall_detected && !g_overheat_detected) {
-        std::cerr << "[WARN] Convergence to final pose incomplete after "
-                   << converge_step * kControlDt << "s — Phase 3 will jump the "
-                   << "remaining delta.\n";
     }
 
-    // Phase 3: smooth exit — weight→0 to release arm control
-    bool safety_fault = g_fall_detected || g_overheat_detected;
-    float exit_duration = (g_stop_requested || safety_fault) ? 0.5f : 2.0f;
-    std::cout << "[INFO] Phase 3: releasing arm control (" << exit_duration << "s)...\n";
-    const int kExitSteps = static_cast<int>(exit_duration / kControlDt);
-    const std::array<float, 8> kZeroDqExit = {};
-    // On a safety fault, ramp out from wherever the arm currently is
-    // (current_angles) rather than pulling it toward the trajectory's final
-    // pose — continuing motion toward frames.back() while falling or
-    // overheated is the opposite of what should happen.
-    const std::array<float, 8>& exit_target = safety_fault ? current_angles : frames.back().angles;
-    for (int i = 0; i < kExitSteps; ++i) {
-        float weight = 1.f - static_cast<float>(i) / kExitSteps;
-        PublishCmd(pub, msg, exit_target, kZeroDqExit, kBaseKp[0], kBaseKd[0], weight);
-        std::this_thread::sleep_for(kSleep);
-    }
-
-    // ScopeGuard destructor runs here — always:
-    //   1. UpperBodyCustomControl(false)
-    //   2. Restore original mode (if we switched it)
-    std::cout << "[INFO] Done. ScopeGuard restoring system control.\n";
+    // ScopeGuard destructor runs here
+    std::cout << "[INFO] Daemon exiting.\n";
     return 0;
 }
