@@ -4,6 +4,8 @@ __pycache__/
 .venv/
 node_modules/
 .pytest_cache/
+.coverage
+tests/.coverage
 # MediaPipe models tracked in repo (needed for deployment)
 # *.task
 *.egg-info/
