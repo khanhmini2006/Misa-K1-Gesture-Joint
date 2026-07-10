@@ -3,8 +3,8 @@
 set -e
 
 ROBOT="booster@misa-k1.local"
-REMOTE_UI="/home/booster/gesture-ui"
-REMOTE_CPP="/home/booster/gesture_replay"
+REMOTE_UI="/home/booster/tdkhanh/gesture-ui"
+REMOTE_CPP="/home/booster/tdkhanh/gesture_replay"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 NPM="/home/tdkhanh/.nvm/versions/node/v20.20.2/lib/node_modules/npm/bin/npm-cli.js"

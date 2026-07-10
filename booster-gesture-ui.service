@@ -5,7 +5,7 @@ After=network.target
 [Service]
 Type=simple
 User=booster
-WorkingDirectory=/home/booster/gesture-ui
+WorkingDirectory=/home/booster/tdkhanh/gesture-ui
 ExecStart=/bin/bash -c 'source /opt/booster/BoosterRos2Interface/install/setup.bash && source /opt/booster/BoosterRos2/install/setup.bash && python3 main.py'
 Restart=always
 RestartSec=5

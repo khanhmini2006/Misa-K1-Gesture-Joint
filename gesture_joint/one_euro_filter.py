@@ -9,10 +9,6 @@ Paper: Casiez et al., "1€ Filter: A Simple Speed-based Low-pass Filter"
 from __future__ import annotations
 import math
 import numpy as np
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from .joint_mapper import JointAngles
 
 
 class OneEuroFilter:

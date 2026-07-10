@@ -1,10 +1,8 @@
 from __future__ import annotations
 import json
 from pathlib import Path
-from typing import List
 
 from fastapi import FastAPI, HTTPException, UploadFile, File, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from gesture_runner import GestureRunner, GESTURE_DIR, check_conflict
@@ -64,28 +62,47 @@ async def delete_file(name: str):
     return {"deleted": name}
 
 
-@app.post("/api/run/{name}")
-async def run_gesture(name: str):
-    if runner.status == "running":
-        raise HTTPException(409, "Already running")
-    conflict = check_conflict()
-    if conflict:
-        raise HTTPException(409, f"Arm control conflict: {conflict}")
+@app.post("/api/activate")
+async def activate_gesture():
     try:
-        await runner.run(name)
-    except FileNotFoundError:
-        raise HTTPException(404, f"{name} not found")
+        await runner.activate()
     except RuntimeError as e:
         raise HTTPException(409, str(e))
+    return {"status": runner.status}
+
+
+@app.post("/api/run/{name}")
+async def run_gesture(name: str):
+    try:
+        await runner.play(name)
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    except FileNotFoundError:
+        raise HTTPException(404, f"{name} not found")
     except Exception as e:
         raise HTTPException(500, str(e))
-    return {"status": "started", "file": name}
+    return {"status": runner.status}
+
+
+@app.post("/api/home")
+async def home_gesture():
+    try:
+        await runner.go_home()
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    return {"status": runner.status}
+
+
+@app.post("/api/deactivate")
+async def deactivate_gesture():
+    await runner.deactivate()
+    return {"status": runner.status}
 
 
 @app.post("/api/stop")
 async def stop_gesture():
-    if runner.status != "running":
-        raise HTTPException(400, "Not running")
+    if runner.status not in ("running", "going_home"):
+        raise HTTPException(400, "No active operation to stop")
     await runner.stop()
     return {"status": "stopped"}
 

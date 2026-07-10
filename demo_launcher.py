@@ -12,7 +12,7 @@ Controls trong selector:
   Q: tho?t
 """
 from __future__ import annotations
-import math, os, sys, time, glob
+import os, sys, time, glob
 import cv2, numpy as np, mujoco, mujoco.viewer
 import mediapipe as mp
 from mediapipe.tasks import python as mp_python
@@ -293,7 +293,7 @@ def run_demo(source: str, speed: float) -> bool:
     """Run demo. Returns True if user wants to reselect source."""
     from gesture_joint.arm_controller import JointController
     from gesture_joint.feedback_controller import FeedbackControllerDryRun, FAULT_NONE
-    from demo_joint import (angles_to_cmd_dict, draw_feedback_panel, draw_skeleton)
+    from demo_joint import draw_feedback_panel, draw_skeleton
 
     mapper = JointMapper.from_config(
         os.path.join(CFG_DIR, 'joint_limits.yaml'),

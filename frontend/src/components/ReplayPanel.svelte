@@ -5,8 +5,20 @@
   const JOINT_KEYS = ['L_ShP','L_ShR','L_ElP','L_ElY','R_ShP','R_ShR','R_ElP','R_ElY'];
   const COLORS = ['#4af','#f84','#4f8','#f4f','#8af','#fa4','#8f4','#f88'];
 
+  async function activate() {
+    await fetch('/api/activate', { method: 'POST' });
+  }
+
   async function stop() {
     await fetch('/api/stop', { method: 'POST' });
+  }
+
+  async function goHome() {
+    await fetch('/api/home', { method: 'POST' });
+  }
+
+  async function deactivate() {
+    await fetch('/api/deactivate', { method: 'POST' });
   }
 
   function sparkline(key) {
@@ -24,16 +36,26 @@
   $: if (logEl && $logs) setTimeout(() => { if (logEl) logEl.scrollTop = logEl.scrollHeight; }, 0);
 </script>
 
-{#if $status !== 'idle' || $logs.length > 0 || $conflict || $lastError}
 <section class="replay-panel">
   <div class="header">
     <span class="title">
-      {#if $status === 'running'}🟢 Đang chạy{:else if $status === 'done'}✅ Hoàn thành{:else if $status === 'error'}❌ Lỗi{/if}
+      {#if $status === 'not_activated'}⚪ Chưa kích hoạt{:else if $status === 'activating'}🟡 Đang kích hoạt...{:else if $status === 'idle'}🟢 Sẵn sàng{:else if $status === 'running'}🔵 Đang chạy{:else if $status === 'going_home'}🟠 Về Home{:else if $status === 'done'}✅ Hoàn thành{:else if $status === 'error'}❌ Lỗi{/if}
       {#if $activeFile}: <em>{$activeFile}</em>{/if}
     </span>
-    {#if $status === 'running'}
-      <button class="btn-stop" on:click={stop}>■ Stop</button>
-    {/if}
+    <div class="buttons">
+      {#if $status === 'not_activated'}
+        <button class="btn-activate" on:click={activate}>⚡ Kích hoạt</button>
+      {/if}
+      {#if $status === 'idle'}
+        <button class="btn-home" on:click={goHome}>♲ Home</button>
+      {/if}
+      {#if $status === 'running' || $status === 'going_home'}
+        <button class="btn-stop" on:click={stop}>■ Stop</button>
+      {/if}
+      {#if $status === 'idle' || $status === 'error'}
+        <button class="btn-deactivate" on:click={deactivate}>⏻ Tắt</button>
+      {/if}
+    </div>
   </div>
 
   {#if $duration > 0}
@@ -43,7 +65,7 @@
   </div>
   {/if}
 
-  {#if $conflict && $status === 'idle'}
+  {#if $conflict && $status === 'not_activated'}
   <div class="warning-box">⚠ {$conflict}</div>
   {/if}
 
@@ -51,12 +73,14 @@
   <div class="error-box">{$lastError}</div>
   {/if}
 
+  {#if $logs.length > 0}
   <div class="log-box" bind:this={logEl}>
     {#each $logs as line}
       <div class="log-line" class:err={line.startsWith('[ERROR') || line.startsWith('❌')}
            class:info={line.startsWith('[INFO')}>{line}</div>
     {/each}
   </div>
+  {/if}
 
   {#if $jointHistory.length > 1}
   <div class="joints-grid">
@@ -73,14 +97,17 @@
   </div>
   {/if}
 </section>
-{/if}
 
 <style>
   .replay-panel { margin-top: 16px; }
   .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
   .title { font-size: 0.95em; }
   em { font-style: normal; color: #4af; }
+  .buttons { display: flex; gap: 6px; }
+  .btn-activate { background: #264; color: #fff; border: none; border-radius: 4px; padding: 6px 14px; cursor: pointer; }
+  .btn-home { background: #346; color: #fff; border: none; border-radius: 4px; padding: 6px 14px; cursor: pointer; }
   .btn-stop { background: #833; color: #fff; border: none; border-radius: 4px; padding: 6px 14px; cursor: pointer; }
+  .btn-deactivate { background: #444; color: #ccc; border: 1px solid #555; border-radius: 4px; padding: 6px 14px; cursor: pointer; }
   .progress-wrap { position: relative; height: 16px; background: #333; border-radius: 8px; margin-bottom: 8px; overflow: hidden; }
   .progress-bar { height: 100%; background: #4af; transition: width 0.1s linear; }
   .progress-text { position: absolute; right: 8px; top: 0; font-size: 0.75em; line-height: 16px; color: #fff; }

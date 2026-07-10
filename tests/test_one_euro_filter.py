@@ -1,4 +1,4 @@
-import sys, pytest, math
+import sys
 sys.path.insert(0, '..')
 from gesture_joint.one_euro_filter import OneEuroFilter, MultiJointFilter
 from gesture_joint.joint_mapper import JointAngles  # use real dataclass

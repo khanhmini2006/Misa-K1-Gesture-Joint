@@ -4,7 +4,7 @@
   import {
     files, status, activeFile, lastError, conflict,
     startElapsedTimer, stopElapsedTimer,
-    pushLog, pushJoints, resetReplay
+    pushLog, pushJoints
   } from './store.js';
   import UploadZone from './components/UploadZone.svelte';
   import FileList from './components/FileList.svelte';

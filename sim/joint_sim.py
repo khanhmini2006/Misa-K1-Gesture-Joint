@@ -109,10 +109,40 @@ def run_demo(args: argparse.Namespace) -> None:
             time.sleep(0.02)
 
 
+def run_csv(args: argparse.Namespace) -> None:
+    """Preview a pre-computed joint-angle CSV trajectory in MuJoCo, paced to real time."""
+    from gesture_joint.csv_loader import load_csv
+
+    frames = load_csv(args.csv)
+    print(f"[sim] Loaded {len(frames)} frames from {args.csv}, "
+          f"duration={frames[-1][0]:.1f}s")
+
+    model = mujoco.MjModel.from_xml_path(XML_PATH)
+    data  = mujoco.MjData(model)
+    angles_to_mujoco(model, data, JointAngles(valid=True))
+
+    with mujoco.viewer.launch_passive(model, data) as viewer:
+        start = time.monotonic()
+        idx = 0
+        while viewer.is_running() and idx < len(frames):
+            target_t, angles = frames[idx]
+            elapsed = time.monotonic() - start
+            if elapsed < target_t:
+                time.sleep(target_t - elapsed)
+            angles_to_mujoco(model, data, angles)
+            viewer.sync()
+            if idx % 30 == 0:
+                print(f"[sim] frame {idx}/{len(frames)}  t={target_t:.2f}s")
+            idx += 1
+    print("[sim] CSV playback done.")
+
+
 def parse_args():
     p = argparse.ArgumentParser(description="K1 Joint Simulation")
     p.add_argument('--input',       default=None)
     p.add_argument('--demo',        action='store_true')
+    p.add_argument('--csv',         default=None,
+                    help='Path to CSV with pre-computed joint angles (t + 8 arm joints)')
     p.add_argument('--crop-region', default=None, dest='crop_region')
     return p.parse_args()
 
@@ -121,8 +151,9 @@ if __name__ == '__main__':
     args = parse_args()
     try:
         if args.demo:    run_demo(args)
+        elif args.csv:   run_csv(args)
         elif args.input: run(args)
-        else: print("Dùng --demo hoặc --input <webcam|video.mp4>")
+        else: print("Dùng --demo, --csv <file.csv>, hoặc --input <webcam|video.mp4>")
     except KeyboardInterrupt:
         print("\n[sim] Stopped.")
     import os as _os; _os._exit(0)
