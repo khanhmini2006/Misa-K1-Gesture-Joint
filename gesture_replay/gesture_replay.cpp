@@ -97,7 +97,9 @@ std::vector<GestureFrame> LoadGesture(const std::string& path) {
         fr.t = jf["t"].get<double>();
         for (int i = 0; i < 8; ++i) {
             float v = jf["angles"][kJointNames[i]].get<float>();
-            fr.angles[i] = std::clamp(v, kArmLimits[i].min, kArmLimits[i].max);
+            fr.angles[i] = std::clamp(v,
+                kArmLimits[i].min + 0.05f,
+                kArmLimits[i].max - 0.05f);
         }
         frames.push_back(fr);
     }
@@ -216,7 +218,7 @@ bool RunPhase1(
     for (int i = 0; i < kSteps && !g_stop_requested; ++i) {
         float s = static_cast<float>(i) / kSteps;
         float w_pos = CubicSmoothStep(s);
-        float weight = s * 0.5f;
+        float weight = s;  // ramp 0→1.0 over phase
         std::array<float, 8> cmd;
         for (int j = 0; j < 8; ++j) {
             cmd[j] = start_angles[j] + w_pos * (target_angles[j] - start_angles[j]);
@@ -296,7 +298,8 @@ void RunPhase3(
     const std::array<float, 8>& exit_start,
     const std::array<float, 8>& exit_target,
     float exit_duration,
-    bool use_cubic)
+    bool use_cubic,
+    bool hold_weight)
 {
     std::cout << "[INFO] Phase 3: releasing arm control (" << exit_duration << "s)...\n";
     const int kSteps = static_cast<int>(exit_duration / kControlDt);
@@ -304,7 +307,7 @@ void RunPhase3(
         float s = static_cast<float>(i) / kSteps;
         if (use_cubic) {
             float w_pos = CubicSmoothStep(s);
-            float weight = 1.f - CubicSmoothStep(s);
+            float weight = hold_weight ? 1.f : (1.f - CubicSmoothStep(s));
             std::array<float, 8> cmd;
             for (int j = 0; j < 8; ++j) {
                 cmd[j] = exit_start[j] + w_pos * (exit_target[j] - exit_start[j]);
@@ -315,6 +318,14 @@ void RunPhase3(
             PublishCmd(pub, msg, exit_target, kZeroDq, kBaseKp[0], kBaseKd[0], weight);
         }
         std::this_thread::sleep_for(kSleep);
+    }
+    if (hold_weight) {
+        const int kRelease = static_cast<int>(0.3f / kControlDt);
+        for (int i = 0; i < kRelease; ++i) {
+            float weight = 1.f - static_cast<float>(i) / kRelease;
+            PublishCmd(pub, msg, exit_target, kZeroDq, kBaseKp[0], kBaseKd[0], weight);
+            std::this_thread::sleep_for(kSleep);
+        }
     }
 }
 
@@ -449,7 +460,7 @@ int main(int argc, char const* argv[]) {
             std::cout << "[INFO] Phase 1: cubic spline to start pose (1.5s)...\n";
             if (!RunPhase1(pub, msg, start_angles, frames[0].angles)) {
                 // Stop requested during Phase 1 — safety ramp from current pos
-                RunPhase3(pub, msg, g_current_angles, g_current_angles, 0.5f, false);
+                RunPhase3(pub, msg, g_current_angles, g_current_angles, 0.5f, false, false);
                 std::cout << "[DONE]" << std::endl;
                 continue;
             }
@@ -458,18 +469,29 @@ int main(int argc, char const* argv[]) {
             std::array<float, 8> current_angles = frames[0].angles;
             RunPhase2(pub, msg, frames, current_angles);
 
-            // Phase 3
-            if (g_fall_detected || g_overheat_detected || g_stop_requested) {
-                RunPhase3(pub, msg, current_angles, current_angles, 0.5f, false);
+            // Phase 3 — differentiated fault handling
+            if (g_overheat_detected) {
+                // Overheat: release torque immediately (kp=0) to stop heat generation
+                std::cout << "[SAFETY] Overheat — releasing torque.\n";
+                const int kRelease = static_cast<int>(0.3f / kControlDt);
+                for (int i = 0; i < kRelease; ++i) {
+                    float weight = 1.f - static_cast<float>(i) / kRelease;
+                    PublishCmd(pub, msg, current_angles, kZeroDq, 0.f, 0.f, weight);
+                    std::this_thread::sleep_for(kSleep);
+                }
+            } else if (g_fall_detected || g_stop_requested) {
+                // Fall/stop: hold current position, ramp weight→0 over 0.5s
+                RunPhase3(pub, msg, current_angles, current_angles, 0.5f, false, false);
             } else {
-                RunPhase3(pub, msg, current_angles, theta_home, 1.5f, true);
+                // Normal: cubic spline to θ_home, hold weight=1.0, release after
+                RunPhase3(pub, msg, current_angles, theta_home, 1.5f, true, true);
             }
             std::cout << "[DONE]" << std::endl;
 
         } else if (line == "home") {
             std::array<float, 8> cur = g_current_angles;
             std::cout << "[INFO] Home: cubic spline to theta_home (1.5s)...\n";
-            RunPhase3(pub, msg, cur, theta_home, 1.5f, true);
+            RunPhase3(pub, msg, cur, theta_home, 1.5f, true, true);
             std::cout << "[HOME]" << std::endl;
 
         } else if (line == "stop") {

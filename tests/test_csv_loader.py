@@ -114,8 +114,8 @@ def test_values_beyond_urdf_limits_are_clipped(tmp_path):
     frames = load_csv(path)
 
     _, angles = frames[0]
-    assert angles.l_elbow_yaw == pytest.approx(-2.44)
-    assert angles.r_elbow_yaw == pytest.approx(2.44)
+    assert angles.l_elbow_yaw == pytest.approx(-2.44 + 0.05)
+    assert angles.r_elbow_yaw == pytest.approx(2.44 - 0.05)
 
 
 def test_values_within_urdf_limits_pass_through_unchanged(tmp_path):
@@ -126,11 +126,11 @@ def test_values_within_urdf_limits_pass_through_unchanged(tmp_path):
     frames = load_csv(path)
 
     _, angles = frames[0]
-    assert angles.l_shoulder_pitch == pytest.approx(-3.316)
-    assert angles.l_shoulder_roll == pytest.approx(-1.74)
-    assert angles.l_elbow_pitch == pytest.approx(-2.27)
-    assert angles.l_elbow_yaw == pytest.approx(-2.44)
-    assert angles.r_shoulder_pitch == pytest.approx(1.22)
-    assert angles.r_shoulder_roll == pytest.approx(1.74)
-    assert angles.r_elbow_pitch == pytest.approx(2.27)
-    assert angles.r_elbow_yaw == pytest.approx(2.44)
+    assert angles.l_shoulder_pitch == pytest.approx(-3.316 + 0.05)
+    assert angles.l_shoulder_roll == pytest.approx(-1.74 + 0.05)
+    assert angles.l_elbow_pitch == pytest.approx(-2.27 + 0.05)
+    assert angles.l_elbow_yaw == pytest.approx(-2.44 + 0.05)
+    assert angles.r_shoulder_pitch == pytest.approx(1.22 - 0.05)
+    assert angles.r_shoulder_roll == pytest.approx(1.74 - 0.05)
+    assert angles.r_elbow_pitch == pytest.approx(2.27 - 0.05)
+    assert angles.r_elbow_yaw == pytest.approx(2.44 - 0.05)

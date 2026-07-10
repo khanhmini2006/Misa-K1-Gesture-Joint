@@ -25,6 +25,7 @@ REQUIRED_COLUMNS = [
 _JOINT_COLUMNS = REQUIRED_COLUMNS[1:]
 
 _DEFAULT_LIMITS_PATH = os.path.join(os.path.dirname(__file__), 'configs', 'joint_limits.yaml')
+_CLIP_MARGIN = 0.05  # rad — safety buffer from URDF hard limits (avoids PID saturation)
 
 
 def load_csv(path: str, limits_path: str = _DEFAULT_LIMITS_PATH
@@ -64,8 +65,8 @@ def load_csv(path: str, limits_path: str = _DEFAULT_LIMITS_PATH
 
         clipped = {}
         for col in _JOINT_COLUMNS:
-            lo = limits[col]['urdf_min']
-            hi = limits[col]['urdf_max']
+            lo = limits[col]['urdf_min'] + _CLIP_MARGIN
+            hi = limits[col]['urdf_max'] - _CLIP_MARGIN
             clipped[col] = max(lo, min(hi, values[col]))
 
         frames.append((t, JointAngles(valid=True, **clipped)))
