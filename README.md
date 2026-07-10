@@ -15,21 +15,22 @@ GMR CSV ──► csv_to_gesture.py ──┘   sim preview   │  FastAPI :8081
 
 | Source | Pipeline | Output |
 |--------|----------|--------|
-| Live webcam | `demo_joint.py` → MediaPipe → `JointMapper` → `OneEuroFilter` → `recording_export.py` | `gesture_*.json` |
-| GMR CSV | `csv_to_gesture.py` → (optional) `sim/joint_sim.py --csv` MuJoCo preview | `*.json` |
+| Live webcam | `demo_joint.py` → MediaPipe → `JointMapper` → `OneEuroFilter` → **Savitzky-Golay** → `recording_export.py` | `gesture_*.json` |
+| GMR CSV | `csv_to_gesture.py` → **clip 0.05 rad margin** → (optional) `sim/joint_sim.py --csv` MuJoCo preview | `*.json` |
 
-**Replay engine (C++ daemon):** `gesture_replay <iface>` — long-lived process reading stdin commands. All position interpolation uses `CubicSmoothStep(s) = 3s² - 2s³` for zero-velocity endpoints (no dynamic shock).
+**Replay engine (C++ daemon):** `gesture_replay <iface>` — long-lived process reading stdin commands. All interpolation uses `CubicSmoothStep(s) = 3s² - 2s³` (zero-velocity endpoints). Angles clipped with 0.05 rad margin from URDF limits to avoid PID saturation.
 
 ```
-Startup: UpperBodyCustomControl(true) → snapshot θ_home (firmware arm position from rt/low_state) → print [READY]
+Startup: UpperBodyCustomControl(true) → snapshot θ_home from rt/low_state → save /tmp/gesture_home.bin → print [READY]
 
-play <path.json>:     Phase 1 (1.5s) cubic spline current→frames[0]
-                     Phase 2 (50Hz) ClampVelocity + AdaptivePD playback
-                     Phase 3 (1.5s) cubic spline frames.back()→θ_home
+play <path.json>:
+  Phase 1 (1.5s)   cubic spline current→frames[0],   weight ramp 0→1.0
+  Phase 2 (50Hz)   ClampVelocity + AdaptivePD playback
+  Phase 3 (1.5s)   cubic spline frames.back()→θ_home, weight=1.0 held, then 0.3s release
 
-home:                 cubic spline current→θ_home (1.5s)
+home:               cubic spline current→θ_home (1.5s, weight=1.0, 0.3s release)
 
-stop:                 ScopeGuard → UpperBodyCustomControl(false) → restore mode
+stop:               ScopeGuard → UpperBodyCustomControl(false) → restore mode
 ```
 
 **Safety (2-layer defense-in-depth):**
@@ -38,6 +39,14 @@ stop:                 ScopeGuard → UpperBodyCustomControl(false) → restore m
 |-------|-----------|---------|
 | Primary (C++) | `rt/fall_down` + `rt/low_state` subscriber, in-process, same 50Hz loop | Immediate |
 | Secondary (Python) | `FeedbackController` async poll every 0.5s, sends SIGTERM to subprocess | < 1s |
+
+**Fault handling (differentiated):**
+
+| Fault | Action | Rationale |
+|-------|--------|-----------|
+| Overheat >= 65°C | kp=0, weight→0 immediately | Release torque to stop heat generation |
+| Fall detected | Hold current position, weight→0 over 0.5s | Prevent arm from hitting robot/ground |
+| Stop requested | Hold current position, weight→0 over 0.5s | Controlled stop |
 
 ## Project Structure
 
