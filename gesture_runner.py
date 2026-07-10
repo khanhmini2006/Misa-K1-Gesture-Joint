@@ -216,6 +216,7 @@ class GestureRunner:
             self._last_error = str(e)
             await self._emit({"type": "error", "text": str(e)})
         finally:
+            self._feedback.stop()
             self._cleanup_task_refs()
 
     # ── Safety ─────────────────────────────────────────────────
@@ -248,14 +249,15 @@ class GestureRunner:
                 if self._proc:
                     self._proc.kill()
             self._feedback.stop()
-            self._status = "idle"
+            self._status = "not_activated"
             self._active_file = None
             self._last_error = None
             self._proc = None
-            await self._emit({"type": "log", "text": "[STOPPED] Operation stopped."})
+            await self._emit({"type": "log", "text": "[STOPPED] Daemon stopped."})
+            await self._emit({"type": "status", **self.status_dict()})
         elif self._status != "idle":
             self._feedback.stop()
-            self._status = "idle"
+            self._status = "not_activated"
             self._active_file = None
             self._last_error = None
             self._proc = None

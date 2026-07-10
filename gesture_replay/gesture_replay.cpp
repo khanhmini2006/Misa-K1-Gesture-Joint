@@ -142,13 +142,6 @@ void SaveSnapshot(const char* path, const std::array<float, 8>& angles) {
     f.write(reinterpret_cast<const char*>(angles.data()), 8 * sizeof(float));
 }
 
-std::array<float, 8> LoadSnapshot(const char* path) {
-    std::array<float, 8> a{};
-    std::ifstream f(path, std::ios::binary);
-    if (f) f.read(reinterpret_cast<char*>(a.data()), 8 * sizeof(float));
-    return a;
-}
-
 static const std::array<float, 8> kMaxJointVelocity = {{
     1.5f, 1.5f, 2.0f, 2.0f,
     1.5f, 1.5f, 2.0f, 2.0f,
@@ -448,7 +441,9 @@ int main(int argc, char const* argv[]) {
             }
 
             // Snap current arm position before Phase 1
-            while (!g_angles_valid) std::this_thread::sleep_for(kSleep);
+            while (!g_angles_valid && !g_stop_requested)
+                std::this_thread::sleep_for(kSleep);
+            if (g_stop_requested) break;
             std::array<float, 8> start_angles = g_current_angles;
 
             std::cout << "[INFO] Phase 1: cubic spline to start pose (1.5s)...\n";
@@ -461,13 +456,10 @@ int main(int argc, char const* argv[]) {
 
             // Phase 2
             std::array<float, 8> current_angles = frames[0].angles;
-            bool clean = RunPhase2(pub, msg, frames, current_angles);
+            RunPhase2(pub, msg, frames, current_angles);
 
             // Phase 3
-            bool safety_fault = g_fall_detected || g_overheat_detected;
-            if (safety_fault) {
-                RunPhase3(pub, msg, current_angles, current_angles, 0.5f, false);
-            } else if (g_stop_requested) {
+            if (g_fall_detected || g_overheat_detected || g_stop_requested) {
                 RunPhase3(pub, msg, current_angles, current_angles, 0.5f, false);
             } else {
                 RunPhase3(pub, msg, current_angles, theta_home, 1.5f, true);
