@@ -2,7 +2,7 @@
 import { writable, derived } from 'svelte/store';
 
 export const files = writable([]);
-export const status = writable('idle');
+export const status = writable('not_activated');
 export const activeFile = writable(null);
 export const lastError = writable(null);
 export const conflict = writable(null);
@@ -32,7 +32,7 @@ export function stopElapsedTimer() {
 export function resetReplay() {
   stopElapsedTimer();
   elapsed.set(0);
-  status.set('idle');
+  status.set('not_activated');
   lastError.set(null);
   conflict.set(null);
   logs.set([]);
