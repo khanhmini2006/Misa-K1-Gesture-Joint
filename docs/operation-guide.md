@@ -120,52 +120,81 @@ ssh booster@misa-k1.local "journalctl -u booster-gesture-ui -f"
 3. File được lưu vào `/home/booster/gesture_json/` trên robot
 4. Danh sách file hiển thị: tên, dung lượng, thời lượng gesture
 
-### B.2 Phát gesture
+### B.2 Kích hoạt hệ thống
 
-1. Bấm nút **Run** cạnh file muốn phát
-2. Web UI hiển thị log real-time từ C++ binary (qua WebSocket `/ws`)
-3. Có thể bấm **Stop** bất kỳ lúc nào để dừng
+1. Bấm nút **⚡ Kích hoạt** — daemon khởi động, chụp vị trí arm hiện tại (θ_home), hiển thị `[READY]`
+2. Trạng thái chuyển từ `not_activated` → `activating` → `idle` (🟢 Sẵn sàng)
+3. Nút **Run** và **Home** chỉ sáng khi trạng thái là `idle`
+
+### B.3 Phát gesture
+
+1. Chọn file từ danh sách, bấm **Run ▸**
+2. Phase 1 (1.5s): cubic spline từ vị trí hiện tại → frame đầu của gesture
+3. Phase 2: playback gesture với velocity clamping
+4. Phase 3 (1.5s): cubic spline từ frame cuối → θ_home (vị trí firmware gốc)
+5. Kết thúc → về `idle`, sẵn sàng chạy tiếp hoặc về Home
+
+### B.4 Về Home / Tắt
+
+- Bấm **♲ Home** bất kỳ lúc nào khi idle — arm cubic-spline về θ_home
+- Bấm **⏻ Tắt** để tắt daemon, trả quyền điều khiển arm về firmware
+- **Stop ■** dừng playback đang chạy (SIGTERM → safety ramp-out)
 
 **Điều kiện để chạy được:**
 - Robot không ở chế độ `kDamping`
 - Không có service `booster-gesture-joint` nào đang chạy (conflict detection tự động)
 - File JSON hợp lệ (có 8 joint angles: `l/r_shoulder_pitch`, `l/r_shoulder_roll`, `l/r_elbow_pitch`, `l/r_elbow_yaw`)
 
-### B.3 Flow chạy thực tế (GestureRunner)
+### B.5 Flow chạy thực tế (GestureRunner)
 
 ```
-1. Kiểm tra conflict (booster-gesture-joint.service ?)
-2. Spawn gesture_replay 127.0.0.1 <file.json>
-3. Tự động gửi Enter sau 4s (sau Phase 1 ramp-in)
-4. Stream stdout → WebSocket broadcast đến UI
-5. Khi process exit:
-   - code 0 → status: "done"
-   - code ≠ 0 → status: "error" + last_error
+1. Activate → spawn gesture_replay 127.0.0.1 (daemon mode, không cần file JSON)
+2. Daemon chụp θ_home từ rt/low_state → in "[READY]"
+3. Play <file> → "play <path>\n" qua stdin → "[DONE]" khi xong
+4. Home → "home\n" qua stdin → "[HOME]" khi về xong
+5. Deactivate → "stop\n" qua stdin → process exit
+6. Mỗi stdout line → WebSocket broadcast đến UI
 ```
 
 ## C. Chạy Gesture Replay từ command line (trực tiếp trên robot)
 
-Khi cần test không qua Web UI:
+### C.1 Daemon mode (khuyến nghị)
 
 ```bash
 ssh booster@misa-k1.local
-cd /home/booster/gesture_replay/build
+cd /home/booster/tdkhanh/gesture_replay/build
 export LD_LIBRARY_PATH=/home/booster/booster_robotics_sdk/lib/aarch64:/home/booster/booster_robotics_sdk/third_party/lib/aarch64
-./gesture_replay 127.0.0.1 /home/booster/gesture_json/ten_gesture.json
+./gesture_replay 127.0.0.1
+# Sau khi thấy [READY], nhập lệnh:
+#   play /home/booster/tdkhanh/gesture_json/ten_gesture.json
+#   home
+#   stop
 ```
 
-### Flow của binary
+### C.2 Flow của daemon
 
 ```
-[INFO] Starting gesture replay...
-[INFO] Robot mode: kWalking
+[INFO] Current mode: 3
 [INFO] UpperBodyCustomControl(true) ret=0
-[INFO] Phase 1: ramping arm control (1.5s)...   ← weight 0→0.5, giữ frame đầu
-[INFO] At start position. Press ENTER to start playback...  ← chờ xác nhận
-[INFO] Phase 2: playing gesture...               ← 50Hz interpolation + velocity clamp
-[INFO] Playback done.
-[INFO] Phase 3: releasing arm control (2.0s)...  ← weight→0, trả quyền cho daemon
-[INFO] UpperBodyCustomControl(false) — arm control returned to daemon.
+[INFO] Waiting for joint state reading...
+[INFO] theta_home snapshot: l_sh_p=0.308 l_sh_r=-1.416 ...
+[READY]                            ← daemon sẵn sàng, chờ lệnh stdin
+
+play /path/to/gesture.json:
+  [INFO] Phase 1: cubic spline to start pose (1.5s)...
+  [INFO] Phase 2: playing gesture...
+  [INFO] Playback done.
+  [INFO] Phase 3: releasing arm control (1.5s)...
+  [DONE]                            ← về idle
+
+home:
+  [INFO] Home: cubic spline to theta_home (1.5s)...
+  [HOME]                            ← về idle
+
+stop:
+  [INFO] Stop command received.
+  [INFO] Daemon exiting.
+  [INFO] UpperBodyCustomControl(false) — arm control returned to daemon.
 ```
 
 Nếu robot ngã hoặc tay quá nóng giữa lúc phát, Phase 2 dừng sớm với log khác:

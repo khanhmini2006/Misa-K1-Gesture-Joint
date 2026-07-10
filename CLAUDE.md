@@ -114,31 +114,31 @@ Configs live in `gesture_joint/configs/`:
 
 ### C++ replay (`gesture_replay/gesture_replay.cpp`)
 
-Single binary, 3 phases:
-1. **Ramp in** (1.5s): weight 0→0.5, hold first frame
-2. **Playback** (50Hz): linear interpolation between frames + feedforward velocity computed from the *clamped* delta (not raw frame velocity), so dq_ff matches what's actually commanded
-3. **Ramp out** (2s normal, 0.5s on SIGINT): weight→0
+Daemon binary, long-lived. stdin command protocol. Position interpolation uses `CubicSmoothStep(s)=3s²-2s³` (zero-velocity endpoints, no dynamic shock):
+
+1. **Init:** UpperBodyCustomControl(true) → subscribe rt/low_state → snapshot θ_home (firmware's arm position) → save to `/tmp/gesture_home.bin` → cubic snap to θ_home → wait for stdin commands
+2. **`play <path>`:** Phase 1 (1.5s) cubic spline current_angles→frames[0] with weight 0→0.5, Phase 2 (50Hz) ClampVelocity + AdaptivePD playback, Phase 3 (1.5s) cubic spline frames.back()→θ_home with cubic weight 1→0
+3. **`home`:** cubic spline current_angles→θ_home (1.5s), release grip
+4. **`stop`:** exit daemon
+5. **Safety fault:** fall/overheat break Phase 2, 0.5s safety ramp-out from current_angles (NOT θ_home)
 
 RAII `ScopeGuard` always calls `UpperBodyCustomControl(false)` and restores original robot mode on exit/signal.
 
-Velocity-adaptive PD: Kp decreases (60→8), Kd increases (5→30) at high velocity — arm becomes more compliant but more damped.
-
-Per-step velocity clamp (`ClampVelocity`): shoulder 1.5 rad/s, elbow 2.0 rad/s (per `gesture-safety.md`). Tracks current commanded position, clamps delta each 20ms step before publish.
-
-`PublishCmd`/`PublishCmdAdaptive` return `pub->Write()`'s bool result. Playback loop counts consecutive write failures and aborts after 5 in a row (DDS connection presumed dead) rather than silently spinning.
-
 ### FastAPI server (`main.py` + `gesture_runner.py`)
 
-- `GestureRunner` spawns one `gesture_replay` subprocess, manages lifecycle
-- Conflict check: blocks replay if `booster-gesture-joint.service` (Python gesture pipeline) is active via `systemctl is-active`
-- Binary waits on stdin for "Press ENTER to start playback" after Phase 1 (~3s) — `GestureRunner._auto_enter()` writes `\n` to the subprocess after a fixed 4s delay so the Web UI flow needs no manual confirmation
-- `GESTURE_DIR` env var overrides default `/home/booster/gesture_json`
+`GestureRunner` lifecycle state machine: `not_activated → activating → idle → running/going_home → idle`. Methods: `activate()` spawns daemon and waits for `[READY]`, `play(filename)` sends `play <path>` via stdin, `go_home()` sends `home`, `deactivate()` sends `stop`.
+
+- Daemon commands sent via stdin, stdout parsed for `[READY]`/`[DONE]`/`[HOME]`/`[ERROR]`/`[SAFETY]` markers
+- Conflict check: blocks activate if `booster-gesture-joint.service` (Python gesture pipeline) is active via `systemctl is-active`
+- `GESTURE_DIR` env var overrides default `/home/booster/tdkhanh/gesture_json`
 - Serves built frontend from `static/` via `StaticFiles` mount
+
+**API endpoints:** POST `/api/activate`, `/api/run/{name}`, `/api/home`, `/api/stop`, `/api/deactivate`. All gated on correct lifecycle state.
 
 **WebSocket `/ws`** — JSON messages broadcast to all connected UIs:
 | type | payload | when |
 |------|---------|------|
-| `status` | `{status, active_file, conflict}` | on connect + every status change |
+| `status` | `{status, active_file, conflict}` | on connect + every state transition |
 | `log` | `{text}` | each stdout line from C++ subprocess |
 | `error` | `{text}` | subprocess exits non-zero or exception |
 | `joints` | `{t, L_ShP, L_ShR, ...}` | ~10Hz during replay (disabled by default, needs `ENABLE_JOINT_SUBSCRIBER=1` — SDK pybind11 subscriber crashes with SIGABRT on GC after replay ends otherwise) |
